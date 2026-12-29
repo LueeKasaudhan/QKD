@@ -8,26 +8,31 @@ interface GuideViewProps {
 const ROWS = [
   {
     property: 'Core Mechanism',
+    bbbss: 'Block parity passes + binary search + random-subset confirmation (BICONF)',
     cascade: 'Multi-pass parity checks + binary search bisection + backtracking',
     winnow: 'Hamming(7,4) parity-check matrix + syndrome XOR difference',
   },
   {
     property: 'Interactivity (Rounds)',
+    bbbss: 'High — interactive bisections plus random-subset confirmation rounds',
     cascade: 'High — requires back-and-forth parity exchanges during every bisection',
     winnow: 'Low — fixed syndrome exchange per block (non-interactive per pass)',
   },
   {
     property: 'Handling Even Errors',
+    bbbss: 'No backtracking; relies on shuffling + BICONF random subsets to split pairs',
     cascade: 'Parity masks even counts in Pass 1; shuffling + cascade catches them later',
     winnow: 'Without pre-parity check, 2 errors miscorrect a 3rd bit; pre-parity skips even blocks',
   },
   {
     property: 'Privacy Maintenance',
+    bbbss: 'Classic mode discards the last bit of each disclosed block/subset',
     cascade: 'Tracks total parity bits leaked for downstream privacy amplification',
     winnow: 'Explicitly discards 3 parity bits {1, 2, 4} (or 1 bit for pre-parity) per block',
   },
   {
     property: 'Best QBER Regime',
+    bbbss: 'Historical baseline for low QBER when simplicity outweighs bit loss',
     cascade: 'Strong efficiency across low-to-moderate error rates (1% – 10%)',
     winnow: 'Best when low communication latency matters and QBER is very low',
   },
@@ -38,11 +43,11 @@ export function GuideView({ onOpenAlgorithm }: GuideViewProps) {
     <div className="max-w-[1120px] mx-auto px-6 py-12 space-y-10">
       <div className="max-w-2xl space-y-3">
         <h1 className="font-display text-4xl font-bold tracking-tight text-slate-900 text-balance">
-          Cascade vs. Winnow
+          BBBSS vs. Cascade vs. Winnow
         </h1>
         <p className="text-base text-slate-600 leading-relaxed">
-          Both protocols solve quantum key distribution (QKD) information reconciliation — bringing
-          Bob’s noisy sifted key into exact agreement with Alice’s — while minimizing the
+          All three protocols solve quantum key distribution (QKD) information reconciliation —
+          bringing Bob’s noisy sifted key into exact agreement with Alice’s — while limiting the
           information leaked over the authenticated public channel.
         </p>
       </div>
@@ -52,27 +57,33 @@ export function GuideView({ onOpenAlgorithm }: GuideViewProps) {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80">
-                <th className="py-4 px-6 text-xs font-semibold text-slate-500 w-[220px]">
+                <th className="py-4 px-5 text-xs font-semibold text-slate-500 w-[190px]">
                   Dimension
                 </th>
-                <th className="py-4 px-6 font-display text-base font-semibold text-slate-900">
-                  01. Cascade (1994)
+                <th className="py-4 px-5 font-display text-base font-semibold text-slate-900">
+                  BBBSS (1992)
                 </th>
-                <th className="py-4 px-6 font-display text-base font-semibold text-slate-900">
-                  02. Winnow (2003)
+                <th className="py-4 px-5 font-display text-base font-semibold text-slate-900">
+                  Cascade (1994)
+                </th>
+                <th className="py-4 px-5 font-display text-base font-semibold text-slate-900">
+                  Winnow (2003)
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {ROWS.map((row) => (
                 <tr key={row.property} className="hover:bg-slate-50/50">
-                  <td className="py-4 px-6 font-medium text-slate-900 align-top">
+                  <td className="py-4 px-5 font-medium text-slate-900 align-top">
                     {row.property}
                   </td>
-                  <td className="py-4 px-6 text-slate-600 leading-relaxed align-top">
+                  <td className="py-4 px-5 text-slate-600 leading-relaxed align-top">
+                    {row.bbbss}
+                  </td>
+                  <td className="py-4 px-5 text-slate-600 leading-relaxed align-top">
                     {row.cascade}
                   </td>
-                  <td className="py-4 px-6 text-slate-600 leading-relaxed align-top">
+                  <td className="py-4 px-5 text-slate-600 leading-relaxed align-top">
                     {row.winnow}
                   </td>
                 </tr>
@@ -82,7 +93,28 @@ export function GuideView({ onOpenAlgorithm }: GuideViewProps) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-4">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-slate-900">
+              Try BBBSS (1992)
+            </h2>
+            <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
+              See the original protocol with no backtracking, last-bit discarding, and random-subset
+              confirmation rounds (BICONF).
+            </p>
+          </div>
+          <div>
+            <button
+              type="button"
+              onClick={() => onOpenAlgorithm('bbbss')}
+              className="inline-flex items-center gap-2 text-sm font-semibold text-sky-700 hover:text-sky-900 cursor-pointer"
+            >
+              <span>Launch BBBSS</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
         <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-4">
           <div>
             <h2 className="font-display text-xl font-semibold text-slate-900">

@@ -1,8 +1,10 @@
+import { computeTheorem1 } from './privacyAmp';
 import { HAMMING_H } from './winnow';
 
 export type Basis = '+' | '×';
 export type EveMode = 'off' | 'half' | 'full';
 export type ReconcileMethod = 'cascade' | 'winnow';
+export type PrivacyAmpMode = 'lhl' | 'cachin';
 
 export type BB84Phase =
   | 'prepare'
@@ -84,10 +86,23 @@ export interface BB84VerifyState {
 }
 
 export interface BB84AmplifyState {
+  stage: 'cachin' | 'theorem1' | 'toeplitz' | 'done';
+  paMode: PrivacyAmpMode;
+  safetyS: number;
   inputLength: number;
   leakEC: number; // residual leaked bits after any bit discarding
   leakVer: number;
+  leakedM: number; // |M| = leakEC + leakVer
   eveEntropyBits: number; // ceil(n * h(QBER))
+  initialRenyiH2: number; // H2(X|Z=z) ≈ n - eveEntropyBits
+  rawCachinC: number; // H2 - |M| - 2s - 2
+  cachinBoundC: number; // max(0, rawCachinC)
+  marginD: number; // c - k (for ε=1)
+  eveLeakBoundBits: number; // 2^(-d) / ln 2
+  guaranteedEntropy: number; // max(0, k - 2^(-d)/ln 2)
+  confidencePct: number; // (1 - 2^-s) * 100
+  lhlOutputLength: number;
+  cachinOutputLength: number;
   outputLength: number;
   toeplitzMatrix: number[][]; // outputLength x inputLength
   activeRow: number | null; // row currently being dotted
@@ -283,9 +298,20 @@ export function runBB84Protocol(params: {
   eveMode: EveMode;
   noiseIndices: number[];
   reconcileMethod: ReconcileMethod;
+  paMode?: PrivacyAmpMode;
+  paSafetyS?: number;
   seed?: number;
 }): BB84Step[] {
-  const { aliceBits, aliceBases, bobBases, eveMode, noiseIndices, reconcileMethod } = params;
+  const {
+    aliceBits,
+    aliceBases,
+    bobBases,
+    eveMode,
+    noiseIndices,
+    reconcileMethod,
+    paMode = 'cachin',
+    paSafetyS = 1,
+  } = params;
   const N = aliceBits.length;
   const rng = makeRng(params.seed ?? 101);
   const steps: BB84Step[] = [];
@@ -1218,52 +1244,145 @@ export function runBB84Protocol(params: {
     binaryEntropy: hQber,
   });
 
-  // --- PHASE 7: PRIVACY AMPLIFICATION (TOEPLITZ HASHING) ---
+  // --- PHASE 7: PRIVACY AMPLIFICATION (TOEPLITZ + CH. 6.3.1 THEOREM 1 & CACHIN BOUND) ---
   const nRec = finalRecA.length;
   const eveEntropyBits = Math.ceil(nRec * hQber);
-  const rawOutLen = nRec - leakECForPrivacy - leakVer - eveEntropyBits;
-  const outLen = Math.max(0, rawOutLen);
-  const toeplitz = outLen > 0 ? buildToeplitzMatrix(outLen, nRec, 9091) : [];
+  const leakedM = leakECForPrivacy + leakVer;
+  const initialRenyiH2 = Math.max(0, nRec - eveEntropyBits);
 
-  push({
-    phase: 'amplify',
-    phaseIndex: 6,
-    title: 'Phase 7 · Compute Secure Key Length (Leftover Hash Lemma)',
-    subtitle: `Shrink ${nRec} reconciled bits → ${outLen} secret bits via Toeplitz matrix`,
-    explanation:
-      'Even with identical keys, Eve may hold partial knowledge from quantum noise and leaked parity/verification bits. Alice and Bob publicly agree on a random Toeplitz matrix T and compress their key to length ℓ, erasing Eve’s information exponentially.',
-    formula: `ℓ = max(0, ${nRec} − ${leakECForPrivacy} (EC) − ${leakVer} (ver) − ${eveEntropyBits} (Eve)) = ${outLen}`,
-    formulaResult:
-      outLen > 0
-        ? `Output matrix T has shape ${outLen} × ${nRec}`
-        : 'Key exhausted by leakage — increase raw qubits',
-    activeQubitIndex: null,
-    showEveActive: false,
-    siftRevealedCount: N,
-    siftedIndices: [...siftedAll],
-    sampleIndices: [...sampleIndices],
-    reconcileIndices: [...reconcileIndices],
-    sampleErrors,
-    sampleTotal: sampleIndices.length,
-    qberEstimate: qberEst,
-    aborted: false,
-    amplifyState: {
-      inputLength: nRec,
-      leakEC: leakECForPrivacy,
-      leakVer,
-      eveEntropyBits,
-      outputLength: outLen,
-      toeplitzMatrix: toeplitz,
-      activeRow: null,
-      inputBitsAlice: [...finalRecA],
-      inputBitsBob: [...finalRecB],
-      outputBitsAlice: Array(outLen).fill(null),
-      outputBitsBob: Array(outLen).fill(null),
-    },
-    finalKeyAlice: [],
-    finalKeyBob: [],
-    binaryEntropy: hQber,
+  // Compare standard Leftover Hash Lemma vs. Chapter 6.3.1 Cachin + Theorem 1
+  const lhlOutputLength = Math.max(0, nRec - leakECForPrivacy - leakVer - eveEntropyBits);
+  const rawCachinForLen = initialRenyiH2 - leakedM - 2 * paSafetyS - 2;
+  const cachinCForLen = Math.max(0, rawCachinForLen);
+  const cachinOutputLength =
+    cachinCForLen >= 2 ? Math.max(1, Math.floor(cachinCForLen) - 1) : Math.floor(cachinCForLen);
+
+  const outLen = paMode === 'cachin' ? cachinOutputLength : lhlOutputLength;
+  const t1 = computeTheorem1({
+    initialRenyiH2,
+    leakedM,
+    confidenceParamS: paSafetyS,
+    outputLengthK: outLen,
+    epsilon: 1,
   });
+
+  const makeAmplifyState = (
+    stage: BB84AmplifyState['stage'],
+    activeRow: number | null,
+    outAState: (number | null)[],
+    outBState: (number | null)[]
+  ): BB84AmplifyState => ({
+    stage,
+    paMode,
+    safetyS: paSafetyS,
+    inputLength: nRec,
+    leakEC: leakECForPrivacy,
+    leakVer,
+    leakedM,
+    eveEntropyBits,
+    initialRenyiH2,
+    rawCachinC: t1.rawCachinC,
+    cachinBoundC: t1.cachinBoundC,
+    marginD: t1.marginD,
+    eveLeakBoundBits: t1.eveLeakBoundBits,
+    guaranteedEntropy: t1.guaranteedEntropy,
+    confidencePct: t1.confidencePct,
+    lhlOutputLength,
+    cachinOutputLength,
+    outputLength: outLen,
+    toeplitzMatrix: toeplitz,
+    activeRow,
+    inputBitsAlice: [...finalRecA],
+    inputBitsBob: [...finalRecB],
+    outputBitsAlice: [...outAState],
+    outputBitsBob: [...outBState],
+  });
+
+  const toeplitz = outLen > 0 ? buildToeplitzMatrix(outLen, nRec, 9091) : [];
+  const emptyOut = Array(outLen).fill(null);
+
+  if (paMode === 'cachin') {
+    // Step 7.1: Cachin's reconciliation leakage bound
+    push({
+      phase: 'amplify',
+      phaseIndex: 6,
+      title: 'Phase 7a · Cachin Rényi Entropy Bound',
+      subtitle: `Subtract |M| = ${leakedM} public bits and 2s + 2 = ${2 * paSafetyS + 2} safety penalty`,
+      explanation: `Instead of guessing average Shannon entropy, Chapter 6.3.1 bounds Eve’s collision (Rényi) entropy H₂(X|Z'=zm) after reconciliation. Starting from H₂(X|Z=z) ≈ ${initialRenyiH2} bits, we subtract the |M| = ${leakedM} public reconciliation + verification bits plus Cachin’s finite-size penalty 2s + 2 (with s = ${paSafetyS}, confidence ≥ 1 − 2⁻ˢ = ${t1.confidencePct.toFixed(1)}%).`,
+      formula: `c = H₂ − |M| − 2s − 2 = ${initialRenyiH2} − ${leakedM} − ${2 * paSafetyS} − 2 = ${t1.rawCachinC.toFixed(1)} → max(0) = ${t1.cachinBoundC.toFixed(1)} bits`,
+      formulaResult: `With prob ≥ ${t1.confidencePct.toFixed(1)}%, Eve’s Rényi entropy is ≥ ${t1.cachinBoundC.toFixed(1)} bits`,
+      activeQubitIndex: null,
+      showEveActive: false,
+      siftRevealedCount: N,
+      siftedIndices: [...siftedAll],
+      sampleIndices: [...sampleIndices],
+      reconcileIndices: [...reconcileIndices],
+      sampleErrors,
+      sampleTotal: sampleIndices.length,
+      qberEstimate: qberEst,
+      aborted: false,
+      amplifyState: makeAmplifyState('cachin', null, emptyOut, emptyOut),
+      finalKeyAlice: [],
+      finalKeyBob: [],
+      binaryEntropy: hQber,
+    });
+
+    // Step 7.2: Theorem 1 security guarantee
+    push({
+      phase: 'amplify',
+      phaseIndex: 6,
+      title: 'Phase 7b · Theorem 1 Security Guarantee & Matrix Setup',
+      subtitle: `Choose k = ${outLen} secret bits (margin d = c − k = ${t1.marginD.toFixed(1)} bits)`,
+      explanation: `By Theorem 1 (universal-2 Toeplitz hashing, ε = 1), compressing ${nRec} reconciled bits to k = ${outLen} bits leaves Eve with at most 2^(−d)/ln 2 ≈ ${t1.eveLeakBoundBits.toFixed(3)} bits of information about the final key. Alice and Bob now share a public ${outLen} × ${nRec} Toeplitz matrix seed (${Math.max(0, outLen + nRec - 1)} seed bits, 0 secret bits leaked).`,
+      formula: `H(K | U, Z′=zm) ≥ k − 2^(k−c)/ln 2 = ${outLen} − ${t1.eveLeakBoundBits.toFixed(3)} = ${t1.guaranteedEntropy.toFixed(3)} bits`,
+      formulaResult:
+        outLen > 0
+          ? `Eve leak ≤ ${t1.eveLeakBoundBits.toFixed(3)} bits · ${outLen} × ${nRec} Toeplitz ready`
+          : 'Cachin bound exhausted by leakage — increase raw qubits or lower s',
+      activeQubitIndex: null,
+      showEveActive: false,
+      siftRevealedCount: N,
+      siftedIndices: [...siftedAll],
+      sampleIndices: [...sampleIndices],
+      reconcileIndices: [...reconcileIndices],
+      sampleErrors,
+      sampleTotal: sampleIndices.length,
+      qberEstimate: qberEst,
+      aborted: false,
+      amplifyState: makeAmplifyState('theorem1', null, emptyOut, emptyOut),
+      finalKeyAlice: [],
+      finalKeyBob: [],
+      binaryEntropy: hQber,
+    });
+  } else {
+    push({
+      phase: 'amplify',
+      phaseIndex: 6,
+      title: 'Phase 7 · Compute Secure Key Length (Leftover Hash Lemma)',
+      subtitle: `Shrink ${nRec} reconciled bits → ${outLen} secret bits via Toeplitz matrix`,
+      explanation:
+        'Even with identical keys, Eve may hold partial knowledge from quantum noise and leaked parity/verification bits. Alice and Bob publicly agree on a random Toeplitz matrix T and compress their key to length ℓ. (Switch to Theorem 1 + Cachin mode to include Chapter 6’s explicit 2s + 2 finite-size safety margin.)',
+      formula: `ℓ = max(0, ${nRec} − ${leakECForPrivacy} (EC) − ${leakVer} (ver) − ${eveEntropyBits} (Eve)) = ${outLen}`,
+      formulaResult:
+        outLen > 0
+          ? `Output matrix T has shape ${outLen} × ${nRec} (Cachin would yield ${cachinOutputLength} bits)`
+          : 'Key exhausted by leakage — increase raw qubits',
+      activeQubitIndex: null,
+      showEveActive: false,
+      siftRevealedCount: N,
+      siftedIndices: [...siftedAll],
+      sampleIndices: [...sampleIndices],
+      reconcileIndices: [...reconcileIndices],
+      sampleErrors,
+      sampleTotal: sampleIndices.length,
+      qberEstimate: qberEst,
+      aborted: false,
+      amplifyState: makeAmplifyState('toeplitz', null, emptyOut, emptyOut),
+      finalKeyAlice: [],
+      finalKeyBob: [],
+      binaryEntropy: hQber,
+    });
+  }
 
   const outA: (number | null)[] = Array(outLen).fill(null);
   const outB: (number | null)[] = Array(outLen).fill(null);
@@ -1300,19 +1419,7 @@ export function runBB84Protocol(params: {
       sampleTotal: sampleIndices.length,
       qberEstimate: qberEst,
       aborted: false,
-      amplifyState: {
-        inputLength: nRec,
-        leakEC: leakECForPrivacy,
-        leakVer,
-        eveEntropyBits,
-        outputLength: outLen,
-        toeplitzMatrix: toeplitz,
-        activeRow: r,
-        inputBitsAlice: [...finalRecA],
-        inputBitsBob: [...finalRecB],
-        outputBitsAlice: [...outA],
-        outputBitsBob: [...outB],
-      },
+      amplifyState: makeAmplifyState('toeplitz', r, outA, outB),
       finalKeyAlice: outA.filter((x): x is number => x !== null),
       finalKeyBob: outB.filter((x): x is number => x !== null),
       binaryEntropy: hQber,
@@ -1327,11 +1434,16 @@ export function runBB84Protocol(params: {
     phaseIndex: 6,
     title: 'BB84 Complete · Shared Secret Key Established',
     subtitle: `${N} raw photons → ${siftedAll.length} sifted → ${nRec} reconciled → ${finalA.length} secret bits`,
-    explanation: `Alice and Bob now share an identical ${finalA.length}-bit secret key (${finalA.join('') || 'none'}). Through photon polarization, basis sifting, QBER estimation, ${reconcileMethod === 'cascade' ? 'Cascade' : 'Winnow'} reconciliation, verification, and Toeplitz hashing, Eve’s information has been eliminated.`,
-    formula: `K_secret = [${finalA.join('') || 'empty'}]  (${finalA.length} bits)`,
+    explanation: `Alice and Bob now share an identical ${finalA.length}-bit secret key (${finalA.join('') || 'none'}). Through photon polarization, basis sifting, QBER estimation, ${reconcileMethod === 'cascade' ? 'Cascade' : 'Winnow'} reconciliation, verification, and ${paMode === 'cachin' ? 'Chapter 6.3.1 Theorem 1 + Cachin Toeplitz hashing' : 'Toeplitz hashing'}, Eve’s information is bounded.`,
+    formula:
+      paMode === 'cachin' && finalA.length > 0
+        ? `K_secret = [${finalA.join('')}] · Eve leak ≤ ${t1.eveLeakBoundBits.toFixed(3)} bits (conf ≥ ${t1.confidencePct.toFixed(1)}%)`
+        : `K_secret = [${finalA.join('') || 'empty'}]  (${finalA.length} bits)`,
     formulaResult:
       finalA.length === finalB.length && finalA.every((v, i) => v === finalB[i])
-        ? 'Alice and Bob keys match 100%'
+        ? finalA.length > 0
+          ? 'Alice and Bob keys match 100%'
+          : 'Zero secret bits left — raise qubit count or switch to LHL'
         : 'Key mismatch — inspect reconciliation',
     activeQubitIndex: null,
     showEveActive: false,
@@ -1343,21 +1455,7 @@ export function runBB84Protocol(params: {
     sampleTotal: sampleIndices.length,
     qberEstimate: qberEst,
     aborted: false,
-    amplifyState: outLen > 0
-      ? {
-          inputLength: nRec,
-          leakEC: leakECForPrivacy,
-          leakVer,
-          eveEntropyBits,
-          outputLength: outLen,
-          toeplitzMatrix: toeplitz,
-          activeRow: null,
-          inputBitsAlice: [...finalRecA],
-          inputBitsBob: [...finalRecB],
-          outputBitsAlice: [...outA],
-          outputBitsBob: [...outB],
-        }
-      : undefined,
+    amplifyState: makeAmplifyState('done', null, outA, outB),
     finalKeyAlice: finalA,
     finalKeyBob: finalB,
     binaryEntropy: hQber,

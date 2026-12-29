@@ -1,4 +1,4 @@
-export type AlgorithmId = 'cascade' | 'winnow' | 'bb84' | 'quantum';
+export type AlgorithmId = 'cascade' | 'winnow' | 'bbbss' | 'privacyamp' | 'bb84' | 'quantum';
 
 export interface AlgorithmCatalogItem {
   id: AlgorithmId;
@@ -13,4 +13,4 @@ export interface AlgorithmCatalogItem {
   stepCountLabel: string;
 }
 
-export type AppView = 'stage' | 'library' | 'guide';
+export type AppView = 'stage' | 'library' | 'math' | 'guide';

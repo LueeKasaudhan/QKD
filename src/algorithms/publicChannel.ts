@@ -1,5 +1,7 @@
 import { BB84Step } from './bb84';
+import { BBBSSStep } from './bbbss';
 import { CascadeStep } from './cascade';
+import { PrivacyAmpStep } from './privacyAmp';
 import { QuantumStep } from './quantum';
 import { WinnowStep } from './winnow';
 
@@ -456,24 +458,50 @@ export function deriveBB84Channel(steps: BB84Step[]): StepChannelDisclosure[] {
     }
 
     if (s.phase === 'amplify' && s.amplifyState) {
-      const isSeedStep = s.amplifyState.activeRow === null;
+      const amp = s.amplifyState;
+      const isCachin = amp.stage === 'cachin';
+      const isSeedStep =
+        amp.stage === 'theorem1' || (amp.paMode === 'lhl' && amp.activeRow === null);
+
+      if (isCachin) {
+        return {
+          aliceShares: 'Nothing sent (estimates H₂ & Cachin bound locally)',
+          bobShares: 'Nothing sent (uses same public count |M|)',
+          rawBitsExposed: false,
+          status: 'none',
+          eveLearns: `Already saw |M|=${amp.leakedM} public bits earlier; no new bits transmitted.`,
+        };
+      }
+
       return {
-        aliceShares: isSeedStep ? 'Random Toeplitz matrix seed T (NO key bits)' : 'Nothing sent (computes locally)',
-        bobShares: isSeedStep ? 'Uses same public matrix T (NO key bits)' : 'Nothing sent (computes locally)',
+        aliceShares: isSeedStep
+          ? amp.outputLength > 0
+            ? `Random Toeplitz matrix seed T (${amp.outputLength}×${amp.inputLength}, NO key bits)`
+            : 'No key bits left to hash (0 bits sent)'
+          : 'Nothing sent (computes locally)',
+        bobShares: isSeedStep
+          ? amp.outputLength > 0
+            ? 'Uses same public matrix T (NO key bits)'
+            : 'Waits for more raw qubits'
+          : 'Nothing sent (computes locally)',
         rawBitsExposed: false,
-        status: isSeedStep ? 'metadata' : 'none',
-        eveLearns: 'Knows the matrix T, but without K_rec cannot predict the shorter secret key.',
-        currentMessage: isSeedStep
-          ? {
-              stepIndex: idx,
-              direction: 'A → B',
-              kind: 'Matrix Seed',
-              payload: `Public Toeplitz seed (${s.amplifyState.outputLength}×${s.amplifyState.inputLength})`,
-              keyBitsRevealed: false,
-              bitsLeaked: 0,
-              note: 'Only random hash matrix shared — secret key stays private',
-            }
-          : undefined,
+        status: isSeedStep && amp.outputLength > 0 ? 'metadata' : 'none',
+        eveLearns:
+          amp.outputLength > 0
+            ? `Knows matrix T, leaving at most ${amp.eveLeakBoundBits.toFixed(3)} bits of info on the final key.`
+            : 'Key length is 0 — no secret bits produced.',
+        currentMessage:
+          isSeedStep && amp.outputLength > 0
+            ? {
+                stepIndex: idx,
+                direction: 'A → B',
+                kind: 'Matrix Seed',
+                payload: `Public Toeplitz seed (${amp.outputLength}×${amp.inputLength}, ${amp.outputLength + amp.inputLength - 1} seed bits)`,
+                keyBitsRevealed: false,
+                bitsLeaked: 0,
+                note: 'Only random hash matrix shared — secret key stays private',
+              }
+            : undefined,
       };
     }
 
@@ -485,6 +513,243 @@ export function deriveBB84Channel(steps: BB84Step[]): StepChannelDisclosure[] {
       eveLearns: s.aborted
         ? 'Session aborted — no usable key exists.'
         : 'Zero knowledge of the final shortened secret key.',
+    };
+  });
+}
+
+export function deriveBBBSSChannel(steps: BBBSSStep[]): StepChannelDisclosure[] {
+  return steps.map((s, idx) => {
+    if (s.kind === 'intro') {
+      return {
+        aliceShares: 'Nothing (keys stay private)',
+        bobShares: 'Nothing (keys stay private)',
+        rawBitsExposed: false,
+        status: 'none',
+        eveLearns: 'Nothing — Alice and Bob hold sifted keys privately.',
+      };
+    }
+
+    if (s.kind === 'pass_start') {
+      const msg: PublicChannelMessage = {
+        stepIndex: idx,
+        direction: 'A ↔ B',
+        kind: 'Private',
+        payload:
+          s.passIndex === 0
+            ? 'Pass 1 block size k₁ = 4 (original order)'
+            : 'Pass 2 permutation seed π₂, k₂ = 8',
+        keyBitsRevealed: false,
+        bitsLeaked: 0,
+        note: 'Indices only — no bit values shared',
+      };
+      return {
+        aliceShares: s.passIndex === 0 ? 'Block size k₁=4 only (no bits)' : 'Permutation seed π₂ (no bits)',
+        bobShares: 'Uses same index ordering (no bits)',
+        rawBitsExposed: false,
+        status: 'metadata',
+        eveLearns: 'Which bit positions are grouped together, NOT their values.',
+        currentMessage: msg,
+      };
+    }
+
+    if (s.kind === 'block_parity') {
+      const blk = s.activeBlockIndex >= 0 ? s.blocks[s.activeBlockIndex] : null;
+      const msg: PublicChannelMessage = {
+        stepIndex: idx,
+        direction: 'A ↔ B',
+        kind: 'Parity',
+        payload: `P${s.passIndex + 1} B${s.activeBlockIndex + 1}: P_A=${blk?.aliceParity ?? 0}, P_B=${blk?.bobParity ?? 0}`,
+        keyBitsRevealed: false,
+        bitsLeaked: 1,
+        note: s.discardLastBit
+          ? '1 parity leaked (last bit dropped next to cancel leak)'
+          : '1 parity relation leaked — individual bits stay secret',
+      };
+      return {
+        aliceShares: `Parity P_A = ${blk?.aliceParity ?? 0} (NOT raw bits)`,
+        bobShares: `Parity P_B = ${blk?.bobParity ?? 0} (NOT raw bits)`,
+        rawBitsExposed: false,
+        status: 'partial',
+        eveLearns: `Only the XOR parity of [${blk?.positions.join(', ') ?? ''}] — individual bits stay hidden.`,
+        currentMessage: msg,
+      };
+    }
+
+    if (s.kind === 'binary_search' && s.activeSearch) {
+      const msg: PublicChannelMessage = {
+        stepIndex: idx,
+        direction: 'A ↔ B',
+        kind: 'Parity',
+        payload: `Half [${s.activeSearch.leftHalf.join(',')}]: P_A=${s.activeSearch.leftAliceParity}, P_B=${s.activeSearch.leftBobParity}`,
+        keyBitsRevealed: false,
+        bitsLeaked: 1,
+        note: '1 parity bit leaked during bisection',
+      };
+      return {
+        aliceShares: `Left-half parity P_A = ${s.activeSearch.leftAliceParity}`,
+        bobShares: `Left-half parity P_B = ${s.activeSearch.leftBobParity}`,
+        rawBitsExposed: false,
+        status: 'partial',
+        eveLearns: `Only the XOR of left half [${s.activeSearch.leftHalf.join(', ')}].`,
+        currentMessage: msg,
+      };
+    }
+
+    if (s.kind === 'flip_bit') {
+      return {
+        aliceShares: 'Nothing sent',
+        bobShares: `Flips b${s.flippedBitIndex} locally (never sent publicly)`,
+        rawBitsExposed: false,
+        status: 'none',
+        eveLearns: 'Bob flips the error bit privately in memory; no raw bit value sent.',
+      };
+    }
+
+    if (s.kind === 'discard_last') {
+      return {
+        aliceShares: `Discards b${s.newlyDiscardedIndex} privately`,
+        bobShares: `Discards b${s.newlyDiscardedIndex} privately`,
+        rawBitsExposed: false,
+        status: 'metadata',
+        eveLearns: `Dropping b${s.newlyDiscardedIndex} removes one unknown from the disclosed parity equation.`,
+      };
+    }
+
+    if (s.kind === 'confirm_start') {
+      const msg: PublicChannelMessage = {
+        stepIndex: idx,
+        direction: 'A → B',
+        kind: 'Private',
+        payload: `Subset S indices (${s.activeSubset?.length ?? 0} positions)`,
+        keyBitsRevealed: false,
+        bitsLeaked: 0,
+        note: 'Random subset indices only — no bit values shared',
+      };
+      return {
+        aliceShares: 'Random subset indices only (no bits)',
+        bobShares: 'Evaluates same subset privately',
+        rawBitsExposed: false,
+        status: 'metadata',
+        eveLearns: 'Which indices are included in S, NOT their bit values.',
+        currentMessage: msg,
+      };
+    }
+
+    if (s.kind === 'confirm_parity') {
+      const last = s.confirmRounds[s.confirmRounds.length - 1];
+      const msg: PublicChannelMessage = {
+        stepIndex: idx,
+        direction: 'A ↔ B',
+        kind: 'Parity',
+        payload: `Confirm R${last?.roundNumber ?? 1}: P_A=${last?.aliceParity ?? 0}, P_B=${last?.bobParity ?? 0}`,
+        keyBitsRevealed: false,
+        bitsLeaked: 1,
+        note: '1-bit subset parity checksum only',
+      };
+      return {
+        aliceShares: `Subset parity P_A = ${last?.aliceParity ?? 0} (NOT raw bits)`,
+        bobShares: `Subset parity P_B = ${last?.bobParity ?? 0} (NOT raw bits)`,
+        rawBitsExposed: false,
+        status: 'partial',
+        eveLearns: 'Only the 1-bit XOR sum of the random subset S.',
+        currentMessage: msg,
+      };
+    }
+
+    if (s.kind === 'confirm_reset') {
+      return {
+        aliceShares: 'Nothing sent',
+        bobShares: 'Resets streak counter locally',
+        rawBitsExposed: false,
+        status: 'none',
+        eveLearns: 'Both restart confirmation streak from 0.',
+      };
+    }
+
+    return {
+      aliceShares: 'Done (keys private)',
+      bobShares: 'Done (keys private)',
+      rawBitsExposed: false,
+      status: 'none',
+      eveLearns: s.discardLastBit
+        ? `${s.discardedIndices.length} bits discarded to offset ${s.parityBitsExchanged} disclosed parities.`
+        : `${s.parityBitsExchanged} total parity relations leaked — remove in Privacy Amplification.`,
+    };
+  });
+}
+
+export function derivePrivacyAmpChannel(steps: PrivacyAmpStep[]): StepChannelDisclosure[] {
+  return steps.map((s, idx) => {
+    if (s.kind === 'hash_family') {
+      const msg: PublicChannelMessage = {
+        stepIndex: idx,
+        direction: 'A → B',
+        kind: 'Matrix Seed',
+        payload: `Public Toeplitz seed (${s.outputLengthK}×${s.inputLength}, ${s.seedBitsNeeded} bits, ε=${s.epsilon})`,
+        keyBitsRevealed: false,
+        bitsLeaked: 0,
+        note: 'Hash function index U is public — 0 secret key bits leaked',
+      };
+      return {
+        aliceShares: `Public hash seed U (${s.seedBitsNeeded} bits, NO key bits)`,
+        bobShares: 'Uses same public Toeplitz matrix T (NO key bits)',
+        rawBitsExposed: false,
+        status: 'metadata',
+        eveLearns:
+          'Learns which hash matrix T was chosen, NOT the reconciled key X or final key K.',
+        currentMessage: msg,
+      };
+    }
+
+    if (s.kind === 'cachin_bound') {
+      return {
+        aliceShares: 'Nothing new sent (counts earlier |M| locally)',
+        bobShares: 'Nothing new sent (counts earlier |M| locally)',
+        rawBitsExposed: false,
+        status: 'none',
+        eveLearns: `Already recorded |M| = ${s.leakedM} reconciliation bits during error correction.`,
+      };
+    }
+
+    if (s.kind === 'prior') {
+      return {
+        aliceShares: 'Nothing sent (holds reconciled key X privately)',
+        bobShares: 'Nothing sent (holds reconciled key X privately)',
+        rawBitsExposed: false,
+        status: 'none',
+        eveLearns: `Holds prior side info Z with Rényi entropy H₂(X|Z=z) = ${s.initialRenyiH2.toFixed(1)} bits.`,
+      };
+    }
+
+    if (s.kind === 'toeplitz_row') {
+      return {
+        aliceShares: 'Nothing sent (multiplies T · X locally)',
+        bobShares: 'Nothing sent (multiplies T · X locally)',
+        rawBitsExposed: false,
+        status: 'none',
+        eveLearns: 'No new message sent — both sides compute output bit k_r privately.',
+      };
+    }
+
+    if (s.kind === 'complete') {
+      return {
+        aliceShares: 'Nothing sent (final key K stays private)',
+        bobShares: 'Nothing sent (final key K stays private)',
+        rawBitsExposed: false,
+        status: 'none',
+        eveLearns:
+          s.outputLengthK > 0
+            ? `Bounded to ≤ ${s.eveLeakBoundBits.toFixed(3)} bits of information about K (confidence ≥ ${s.confidencePct.toFixed(1)}%).`
+            : 'No key distilled under current parameters.',
+      };
+    }
+
+    return {
+      aliceShares: 'Local entropy analysis (no message sent)',
+      bobShares: 'Local entropy analysis (no message sent)',
+      rawBitsExposed: false,
+      status: 'none',
+      eveLearns: 'No public channel transmission in this theory step.',
     };
   });
 }

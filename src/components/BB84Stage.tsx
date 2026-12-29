@@ -18,6 +18,7 @@ import {
   BB84Step,
   EveMode,
   polarizationSymbol,
+  PrivacyAmpMode,
   ReconcileMethod,
 } from '../algorithms/bb84';
 import { AlgorithmId } from '../types/algorithms';
@@ -30,14 +31,25 @@ interface BB84StageProps {
   bitCount: number;
   eveMode: EveMode;
   reconcileMethod: ReconcileMethod;
+  paMode: PrivacyAmpMode;
+  paSafetyS: number;
   revealSecrets: boolean;
   onSelectPreset: (id: string) => void;
   onChangeBitCount: (count: number) => void;
   onChangeEveMode: (mode: EveMode) => void;
   onChangeReconcileMethod: (method: ReconcileMethod) => void;
+  onChangePaMode: (mode: PrivacyAmpMode) => void;
+  onChangePaSafetyS: (s: number) => void;
   onToggleRevealSecrets: () => void;
   onJumpToPhase: (phase: BB84Phase) => void;
   onOpenStandaloneAlgorithm: (id: AlgorithmId) => void;
+  onOpenPrivacyAmpWithKey?: (seed: {
+    inputBits: number[];
+    initialRenyiH2: number;
+    leakedM: number;
+    safetyS: number;
+    outputLengthK: number;
+  }) => void;
 }
 
 export function BB84Stage({
@@ -47,14 +59,19 @@ export function BB84Stage({
   bitCount,
   eveMode,
   reconcileMethod,
+  paMode,
+  paSafetyS,
   revealSecrets,
   onSelectPreset,
   onChangeBitCount,
   onChangeEveMode,
   onChangeReconcileMethod,
+  onChangePaMode,
+  onChangePaSafetyS,
   onToggleRevealSecrets,
   onJumpToPhase,
   onOpenStandaloneAlgorithm,
+  onOpenPrivacyAmpWithKey,
 }: BB84StageProps) {
   const [inspectedQubit, setInspectedQubit] = useState<number | null>(null);
   const [draftCount, setDraftCount] = useState(String(bitCount));
@@ -276,6 +293,19 @@ export function BB84Stage({
           <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
             <h3 className="text-sm font-semibold text-slate-900">
               Quantum Register ({step.qubits.length} qubits)
+              {(() => {
+                const intercepted = step.qubits.filter((q) => q.eveIntercepted).length;
+                const disturbed = step.qubits.filter((q) => q.eveDisturbed).length;
+                return intercepted > 0 ? (
+                  <span className="ml-2 text-xs font-mono font-medium text-amber-800">
+                    · Eve: {intercepted} tapped ({disturbed} disturbed)
+                  </span>
+                ) : (
+                  <span className="ml-2 text-xs font-mono font-normal text-slate-400">
+                    · Eve: Off
+                  </span>
+                );
+              })()}
             </h3>
             <span className="text-xs text-slate-500">
               {step.activeQubitIndex !== null
@@ -336,6 +366,66 @@ export function BB84Stage({
                       <div className="text-sm font-semibold">{polarizationSymbol(q.aliceBit, q.aliceBasis)}</div>
                       <div className="text-xs text-slate-600 mt-0.5">
                         {revealSecrets ? `${q.aliceBit}${q.aliceBasis}` : q.aliceBasis}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Eve Intercept-Resend row (physical channel between Alice & Bob) */}
+              <div className="flex items-center gap-1.5">
+                <div className="w-[68px] shrink-0 sticky left-0 bg-white z-10 text-left text-xs font-sans font-semibold text-amber-800 pr-2">
+                  Eve
+                </div>
+                {step.qubits.map((q) => {
+                  const siftedChecked = q.index < step.siftRevealedCount;
+                  const droppedInSift = siftedChecked && !q.basisMatch;
+                  const isSelected = selectedQubitIndex === q.index;
+
+                  if (!q.eveIntercepted || q.eveBasis === null || q.eveBit === null) {
+                    return (
+                      <button
+                        key={`e-${q.index}`}
+                        type="button"
+                        onClick={() => setInspectedQubit(q.index)}
+                        title={`q${q.index}: Eve did not intercept`}
+                        className={`w-11 shrink-0 rounded-md border py-1.5 text-xs leading-tight cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-sky-50/50 border-sky-300 text-slate-400'
+                            : 'bg-slate-50/50 border-dashed border-slate-200 text-slate-300'
+                        }`}
+                      >
+                        <div className="text-sm font-normal">—</div>
+                        <div className="text-xs mt-0.5">skip</div>
+                      </button>
+                    );
+                  }
+
+                  return (
+                    <button
+                      key={`e-${q.index}`}
+                      type="button"
+                      onClick={() => setInspectedQubit(q.index)}
+                      title={
+                        q.eveDisturbed
+                          ? `q${q.index}: Eve measured in WRONG basis (${q.eveBasis}) and disturbed the photon`
+                          : `q${q.index}: Eve matched Alice's basis (${q.eveBasis})`
+                      }
+                      className={`w-11 shrink-0 rounded-md border py-1.5 text-xs leading-tight cursor-pointer transition-colors ${
+                        droppedInSift
+                          ? 'bg-slate-50 border-slate-100 text-slate-300 line-through'
+                          : q.eveDisturbed
+                            ? 'bg-amber-50 border-amber-400 text-amber-900 font-semibold'
+                            : isSelected
+                              ? 'bg-sky-50 border-sky-500 text-sky-900 font-semibold'
+                              : 'bg-slate-100 border-slate-300 text-slate-700'
+                      }`}
+                    >
+                      <div className="text-sm font-semibold">
+                        {polarizationSymbol(q.eveBit, q.eveBasis)}
+                      </div>
+                      <div className="text-xs mt-0.5">
+                        {revealSecrets ? `${q.eveBit}${q.eveBasis}` : q.eveBasis}
                       </div>
                     </button>
                   );
@@ -954,117 +1044,301 @@ export function BB84Stage({
             );
           })()}
 
-          {/* Phase 7: Toeplitz Privacy Amplification Matrix */}
+          {/* Phase 7: Toeplitz Privacy Amplification Matrix + Ch. 6.3.1 Theorem 1 & Cachin Bound */}
           {(step.phase === 'amplify' || (step.phase === 'complete' && !step.aborted)) &&
-            step.amplifyState && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-4 animate-step-in">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h4 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                    <Lock className="w-4 h-4 text-emerald-700" aria-hidden="true" />
-                    <span>
-                      Universal-2 Toeplitz Privacy Amplification ({step.amplifyState.outputLength} ×{' '}
-                      {step.amplifyState.inputLength})
-                    </span>
-                  </h4>
-                  <span className="text-xs font-mono text-slate-500">
-                    K<sub>secret</sub> = T · K<sub>rec</sub> (mod 2)
-                  </span>
-                </div>
+            step.amplifyState && (() => {
+              const amp = step.amplifyState;
+              const isCachinMode = paMode === 'cachin';
+              return (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-4 animate-step-in">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h4 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                      <Lock className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                      <span>
+                        Privacy Amplification ·{' '}
+                        {isCachinMode ? 'Theorem 1 + Cachin (Ch. 6.3.1)' : 'Standard LHL'} (
+                        {amp.outputLength} × {amp.inputLength})
+                      </span>
+                    </h4>
 
-                <div className="overflow-x-auto subtle-scroll pb-1">
-                  <div className="inline-flex items-center gap-4 min-w-max">
-                    {/* Toeplitz Matrix T */}
-                    <div>
-                      <div className="text-xs font-mono text-slate-500 text-center mb-1">
-                        Toeplitz Matrix T
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Mode toggle */}
+                      <div
+                        className="inline-flex items-center p-0.5 bg-slate-200/70 rounded-lg text-xs"
+                        role="group"
+                        aria-label="Privacy amplification bound mode"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onChangePaMode('cachin')}
+                          className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            isCachinMode
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Theorem 1 + Cachin
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onChangePaMode('lhl')}
+                          className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            !isCachinMode
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Standard LHL
+                        </button>
                       </div>
-                      <div className="bg-white border border-slate-200 rounded-lg p-2 space-y-1">
-                        {step.amplifyState.toeplitzMatrix.map((row, r) => {
-                          const active = step.amplifyState!.activeRow === r;
-                          return (
-                            <div
-                              key={r}
-                              className={`flex gap-1 px-1 py-0.5 rounded ${
-                                active ? 'bg-sky-100 ring-1 ring-sky-400' : ''
-                              }`}
-                            >
-                              {row.map((val, c) => (
-                                <span
-                                  key={c}
-                                  className={`w-5 h-5 flex items-center justify-center rounded text-xs font-mono tabular-nums ${
-                                    active && val === 1
-                                      ? 'bg-sky-700 text-white font-semibold'
-                                      : val === 1
-                                        ? 'text-slate-900 font-semibold'
-                                        : 'text-slate-300'
-                                  }`}
-                                >
-                                  {val}
-                                </span>
-                              ))}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
 
-                    <span className="font-mono text-lg text-slate-400">×</span>
-
-                    {/* Input vector K_rec */}
-                    <div>
-                      <div className="text-xs font-mono text-slate-500 text-center mb-1">
-                        K<sub>rec</sub> ({step.amplifyState.inputLength})
-                      </div>
-                      <div className="bg-white border border-slate-200 rounded-lg p-2 flex flex-wrap max-w-[140px] gap-1">
-                        {step.amplifyState.inputBitsAlice.map((b, c) => {
-                          const used =
-                            step.amplifyState!.activeRow !== null &&
-                            step.amplifyState!.toeplitzMatrix[step.amplifyState!.activeRow][c] === 1;
-                          return (
-                            <span
-                              key={c}
-                              className={`w-5 h-5 flex items-center justify-center rounded text-xs font-mono tabular-nums ${
-                                used
-                                  ? 'bg-sky-100 text-sky-900 font-semibold border border-sky-300'
-                                  : 'bg-slate-50 text-slate-600'
-                              }`}
-                            >
-                              {revealSecrets ? b : '•'}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <span className="font-mono text-lg text-slate-400">=</span>
-
-                    {/* Output secret key vector */}
-                    <div>
-                      <div className="text-xs font-mono text-emerald-700 font-semibold text-center mb-1">
-                        Secret Key ({step.amplifyState.outputLength})
-                      </div>
-                      <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-2 space-y-1">
-                        {step.amplifyState.outputBitsAlice.map((val, r) => (
-                          <div
-                            key={r}
-                            className={`h-6 px-2.5 flex items-center justify-between gap-2 rounded font-mono text-xs tabular-nums ${
-                              step.amplifyState!.activeRow === r
-                                ? 'bg-emerald-700 text-white font-semibold'
-                                : val !== null
-                                  ? 'bg-white text-emerald-900 font-semibold border border-emerald-200'
-                                  : 'text-emerald-300'
-                            }`}
+                      {/* Security margin parameter s */}
+                      {isCachinMode && (
+                        <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-lg text-xs">
+                          <span className="px-1.5 font-mono text-slate-600">s</span>
+                          <button
+                            type="button"
+                            onClick={() => onChangePaSafetyS(Math.max(0.5, paSafetyS - 0.5))}
+                            disabled={paSafetyS <= 0.5}
+                            aria-label="Decrease safety parameter s"
+                            className="p-1 rounded text-slate-700 hover:bg-white disabled:opacity-35 cursor-pointer"
                           >
-                            <span className="text-xs opacity-75">s{r}</span>
-                            <span>{val === null ? '·' : revealSecrets ? val : '•'}</span>
-                          </div>
-                        ))}
+                            <Minus className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                          <span className="w-7 text-center font-mono font-semibold text-slate-900 tabular-nums">
+                            {paSafetyS}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onChangePaSafetyS(Math.min(4, paSafetyS + 0.5))}
+                            disabled={paSafetyS >= 4}
+                            aria-label="Increase safety parameter s"
+                            className="p-1 rounded text-slate-700 hover:bg-white disabled:opacity-35 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onOpenPrivacyAmpWithKey) {
+                            onOpenPrivacyAmpWithKey({
+                              inputBits: amp.inputBitsAlice,
+                              initialRenyiH2: amp.initialRenyiH2,
+                              leakedM: amp.leakedM,
+                              safetyS: paSafetyS,
+                              outputLengthK: amp.outputLength,
+                            });
+                          } else {
+                            onOpenStandaloneAlgorithm('privacyamp');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <span>Full Privacy Amp lab</span>
+                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Chapter 6.3.1 Cachin + Theorem 1 breakdown cards */}
+                  <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 font-mono text-xs tabular-nums">
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <div className="text-slate-500 font-sans">Rényi H₂(X|Z)</div>
+                      <div className="text-sm font-bold text-slate-900 mt-0.5">
+                        {amp.initialRenyiH2.toFixed(1)} bits
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <div className="text-slate-500 font-sans">Public |M| + (2s+2)</div>
+                      <div className="text-sm font-bold text-amber-800 mt-0.5">
+                        {amp.leakedM} + {(2 * amp.safetyS + 2).toFixed(0)}
+                      </div>
+                    </div>
+                    <div
+                      className={`rounded-lg border px-3 py-2 ${
+                        amp.stage === 'cachin'
+                          ? 'border-sky-400 bg-sky-50'
+                          : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <div className="text-slate-500 font-sans">Cachin bound c</div>
+                      <div className="text-sm font-bold text-sky-900 mt-0.5">
+                        {amp.cachinBoundC.toFixed(1)} bits
+                      </div>
+                    </div>
+                    <div
+                      className={`rounded-lg border px-3 py-2 ${
+                        amp.stage === 'theorem1'
+                          ? 'border-emerald-400 bg-emerald-50'
+                          : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <div className="text-slate-500 font-sans">Eve leak ≤ 2⁻ᵈ/ln 2</div>
+                      <div
+                        className={`text-sm font-bold mt-0.5 ${
+                          amp.outputLength === 0
+                            ? 'text-slate-500'
+                            : amp.eveLeakBoundBits <= 0.5
+                              ? 'text-emerald-700'
+                              : 'text-rose-700'
+                        }`}
+                      >
+                        {amp.outputLength === 0
+                          ? '—'
+                          : `${amp.eveLeakBoundBits.toFixed(3)} bits`}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <div className="text-slate-500 font-sans">Confidence 1 − 2⁻ˢ</div>
+                      <div className="text-sm font-bold text-slate-900 mt-0.5">
+                        ≥ {amp.confidencePct.toFixed(1)}%
                       </div>
                     </div>
                   </div>
+
+                  {/* Side-by-side length comparison note */}
+                  <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      {isCachinMode ? (
+                        <>
+                          <strong className="text-slate-800">Active formula:</strong>{' '}
+                          <span className="font-mono">
+                            c = H₂ − |M| − 2s − 2 = {amp.rawCachinC.toFixed(1)} → k ={' '}
+                            {amp.outputLength} bits
+                          </span>
+                          {amp.outputLength > 0 && (
+                            <>
+                              {' '}
+                              (margin <span className="font-mono">d = {amp.marginD.toFixed(1)}</span>)
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <strong className="text-slate-800">Standard LHL:</strong>{' '}
+                          <span className="font-mono">
+                            ℓ = {amp.inputLength} − {amp.leakEC} − {amp.leakVer} −{' '}
+                            {amp.eveEntropyBits} = {amp.lhlOutputLength} bits
+                          </span>
+                        </>
+                      )}
+                    </span>
+                    <span className="font-mono text-slate-500 whitespace-nowrap">
+                      Compare: Cachin = {amp.cachinOutputLength} bits · LHL = {amp.lhlOutputLength}{' '}
+                      bits
+                    </span>
+                  </div>
+
+                  {/* Toeplitz Matrix Multiplication */}
+                  {amp.outputLength > 0 ? (
+                    <div className="overflow-x-auto subtle-scroll pb-1">
+                      <div className="inline-flex items-center gap-4 min-w-max">
+                        {/* Toeplitz Matrix T */}
+                        <div>
+                          <div className="text-xs font-mono text-slate-500 text-center mb-1">
+                            Toeplitz Matrix T ({amp.outputLength} × {amp.inputLength})
+                          </div>
+                          <div className="bg-white border border-slate-200 rounded-lg p-2 space-y-1">
+                            {amp.toeplitzMatrix.map((row, r) => {
+                              const active = amp.activeRow === r;
+                              return (
+                                <div
+                                  key={r}
+                                  className={`flex gap-1 px-1 py-0.5 rounded ${
+                                    active ? 'bg-sky-100 ring-1 ring-sky-400' : ''
+                                  }`}
+                                >
+                                  {row.map((val, c) => (
+                                    <span
+                                      key={c}
+                                      className={`w-5 h-5 flex items-center justify-center rounded text-xs font-mono tabular-nums ${
+                                        active && val === 1
+                                          ? 'bg-sky-700 text-white font-semibold'
+                                          : val === 1
+                                            ? 'text-slate-900 font-semibold'
+                                            : 'text-slate-300'
+                                      }`}
+                                    >
+                                      {val}
+                                    </span>
+                                  ))}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <span className="font-mono text-lg text-slate-400">×</span>
+
+                        {/* Input vector K_rec */}
+                        <div>
+                          <div className="text-xs font-mono text-slate-500 text-center mb-1">
+                            K<sub>rec</sub> ({amp.inputLength})
+                          </div>
+                          <div className="bg-white border border-slate-200 rounded-lg p-2 flex flex-wrap max-w-[140px] gap-1">
+                            {amp.inputBitsAlice.map((b, c) => {
+                              const used =
+                                amp.activeRow !== null &&
+                                amp.toeplitzMatrix[amp.activeRow]?.[c] === 1;
+                              return (
+                                <span
+                                  key={c}
+                                  className={`w-5 h-5 flex items-center justify-center rounded text-xs font-mono tabular-nums ${
+                                    used
+                                      ? 'bg-sky-100 text-sky-900 font-semibold border border-sky-300'
+                                      : 'bg-slate-50 text-slate-600'
+                                  }`}
+                                >
+                                  {revealSecrets ? b : '•'}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <span className="font-mono text-lg text-slate-400">=</span>
+
+                        {/* Output secret key vector */}
+                        <div>
+                          <div className="text-xs font-mono text-emerald-700 font-semibold text-center mb-1">
+                            Secret Key ({amp.outputLength})
+                          </div>
+                          <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-2 space-y-1">
+                            {amp.outputBitsAlice.map((val, r) => (
+                              <div
+                                key={r}
+                                className={`h-6 px-2.5 flex items-center justify-between gap-2 rounded font-mono text-xs tabular-nums ${
+                                  amp.activeRow === r
+                                    ? 'bg-emerald-700 text-white font-semibold'
+                                    : val !== null
+                                      ? 'bg-white text-emerald-900 font-semibold border border-emerald-200'
+                                      : 'text-emerald-300'
+                                }`}
+                              >
+                                <span className="text-xs opacity-75">s{r}</span>
+                                <span>{val === null ? '·' : revealSecrets ? val : '•'}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-3 text-xs text-amber-900">
+                      With this small key size ({amp.inputLength} reconciled bits) and finite-size
+                      penalty <span className="font-mono">2s + 2 = {2 * amp.safetyS + 2}</span>,
+                      Cachin’s bound leaves <span className="font-mono">c = {amp.cachinBoundC.toFixed(1)}</span>{' '}
+                      bits — not enough to certify a secret bit safely. Increase{' '}
+                      <strong>Bits</strong> above, lower <strong className="font-mono">s</strong>,
+                      or switch to <strong>Standard LHL</strong> to inspect the Toeplitz matrix.
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
           {/* Complete Summary Funnel */}
           {step.phase === 'complete' && (

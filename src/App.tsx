@@ -7,9 +7,16 @@ import {
   BB84Step,
   EveMode,
   generateRandomBB84Config,
+  PrivacyAmpMode,
   ReconcileMethod,
   runBB84Protocol,
 } from './algorithms/bb84';
+import {
+  BBBSS_PRESETS,
+  BBBSSStep,
+  generateBBBSSPermutation,
+  runBBBSSProtocol,
+} from './algorithms/bbbss';
 import {
   CASCADE_PRESETS,
   CascadeStep,
@@ -17,8 +24,16 @@ import {
   runCascadeProtocol,
 } from './algorithms/cascade';
 import {
+  PRIVACY_AMP_PRESETS,
+  PrivacyAmpConfig,
+  PrivacyAmpStep,
+  runPrivacyAmpProtocol,
+} from './algorithms/privacyAmp';
+import {
   deriveBB84Channel,
+  deriveBBBSSChannel,
   deriveCascadeChannel,
+  derivePrivacyAmpChannel,
   deriveQuantumChannel,
   deriveWinnowChannel,
   PublicChannelMessage,
@@ -37,10 +52,15 @@ import {
   WinnowStep,
 } from './algorithms/winnow';
 import { BB84Stage } from './components/BB84Stage';
+import { BBBSSStage } from './components/BBBSSStage';
 import { CascadeStage } from './components/CascadeStage';
 import { GuideView } from './components/GuideView';
 import { LibraryView } from './components/LibraryView';
+import { MathHomeView } from './components/MathHomeView';
+import { MathLessonPlaceholder } from './components/MathLessonPlaceholder';
 import { PlaybackBar, ScrubberMarker } from './components/PlaybackBar';
+import { PrerequisitesPanel } from './components/PrerequisitesPanel';
+import { PrivacyAmpStage } from './components/PrivacyAmpStage';
 import { PublicChannelLog } from './components/PublicChannelLog';
 import { QuantumCircuitStage } from './components/QuantumCircuitStage';
 import {
@@ -50,6 +70,14 @@ import {
 } from './components/StepInspector';
 import { TopBar } from './components/TopBar';
 import { WinnowStage } from './components/WinnowStage';
+import { READY_LESSONS } from './math/lessons';
+import {
+  loadMathProgress,
+  MathProgressState,
+  recordQuizScore,
+  saveMathProgress,
+  toggleConceptCompleted,
+} from './math/progress';
 import { AlgorithmId, AppView } from './types/algorithms';
 
 function randomBits(length: number): number[] {
@@ -75,6 +103,18 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
 
+  // Math section & return-to-simulation state
+  const [mathProgress, setMathProgress] = useState<MathProgressState>(() => loadMathProgress());
+  const [activeMathLessonId, setActiveMathLessonId] = useState<string | null>(null);
+  const [mathReturnContext, setMathReturnContext] = useState<{
+    algorithm: AlgorithmId;
+    stepIndex: number;
+  } | null>(null);
+
+  useEffect(() => {
+    saveMathProgress(mathProgress);
+  }, [mathProgress]);
+
   // Cascade scenario state
   const [cascadePresetId, setCascadePresetId] = useState(CASCADE_PRESETS[0].id);
   const [cascadeAlice, setCascadeAlice] = useState<number[]>(CASCADE_PRESETS[0].aliceBits);
@@ -87,6 +127,18 @@ export default function App() {
   const [winnowErrors, setWinnowErrors] = useState<number[]>(WINNOW_PRESETS[0].errorIndices);
   const [winnowPreParity, setWinnowPreParity] = useState<boolean>(WINNOW_PRESETS[0].usePreParity);
 
+  // BBBSS scenario state
+  const [bbbssPresetId, setBbbssPresetId] = useState(BBBSS_PRESETS[0].id);
+  const [bbbssAlice, setBbbssAlice] = useState<number[]>(BBBSS_PRESETS[0].aliceBits);
+  const [bbbssErrors, setBbbssErrors] = useState<number[]>(BBBSS_PRESETS[0].errorIndices);
+  const [bbbssPerms, setBbbssPerms] = useState<number[][]>(BBBSS_PRESETS[0].permutations);
+  const [bbbssDiscardLast, setBbbssDiscardLast] = useState<boolean>(BBBSS_PRESETS[0].discardLastBit);
+  const [bbbssSeed, setBbbssSeed] = useState<number>(1992);
+
+  // Privacy Amplification scenario state
+  const [paPresetId, setPaPresetId] = useState(PRIVACY_AMP_PRESETS[0].id);
+  const [paConfig, setPaConfig] = useState<PrivacyAmpConfig>(PRIVACY_AMP_PRESETS[0].config);
+
   // BB84 scenario state
   const [bb84PresetId, setBb84PresetId] = useState(BB84_PRESETS[0].id);
   const [bb84Length, setBb84Length] = useState<number>(BB84_PRESETS[0].aliceBits.length);
@@ -98,6 +150,8 @@ export default function App() {
   const [bb84ReconcileMethod, setBb84ReconcileMethod] = useState<ReconcileMethod>(
     BB84_PRESETS[0].reconcileMethod
   );
+  const [bb84PaMode, setBb84PaMode] = useState<PrivacyAmpMode>('cachin');
+  const [bb84PaSafetyS, setBb84PaSafetyS] = useState<number>(1);
   const [bb84Seed, setBb84Seed] = useState<number>(BB84_PRESETS[0].seed);
 
   // Quantum circuit state
@@ -128,6 +182,23 @@ export default function App() {
     [winnowAlice, winnowErrors, winnowPreParity]
   );
 
+  const bbbssSteps: BBBSSStep[] = useMemo(
+    () =>
+      runBBBSSProtocol({
+        aliceBits: bbbssAlice,
+        errorIndices: bbbssErrors,
+        permutations: bbbssPerms,
+        discardLastBit: bbbssDiscardLast,
+        seed: bbbssSeed,
+      }),
+    [bbbssAlice, bbbssErrors, bbbssPerms, bbbssDiscardLast, bbbssSeed]
+  );
+
+  const privacyAmpSteps: PrivacyAmpStep[] = useMemo(
+    () => runPrivacyAmpProtocol(paConfig),
+    [paConfig]
+  );
+
   const bb84Steps: BB84Step[] = useMemo(
     () =>
       runBB84Protocol({
@@ -137,6 +208,8 @@ export default function App() {
         eveMode: bb84EveMode,
         noiseIndices: bb84NoiseIndices,
         reconcileMethod: bb84ReconcileMethod,
+        paMode: bb84PaMode,
+        paSafetyS: bb84PaSafetyS,
         seed: bb84Seed,
       }),
     [
@@ -146,6 +219,8 @@ export default function App() {
       bb84EveMode,
       bb84NoiseIndices,
       bb84ReconcileMethod,
+      bb84PaMode,
+      bb84PaSafetyS,
       bb84Seed,
     ]
   );
@@ -157,6 +232,8 @@ export default function App() {
 
   const cascadeChannel = useMemo(() => deriveCascadeChannel(cascadeSteps), [cascadeSteps]);
   const winnowChannel = useMemo(() => deriveWinnowChannel(winnowSteps), [winnowSteps]);
+  const bbbssChannel = useMemo(() => deriveBBBSSChannel(bbbssSteps), [bbbssSteps]);
+  const privacyAmpChannel = useMemo(() => derivePrivacyAmpChannel(privacyAmpSteps), [privacyAmpSteps]);
   const bb84Channel = useMemo(() => deriveBB84Channel(bb84Steps), [bb84Steps]);
   const quantumChannel = useMemo(() => deriveQuantumChannel(quantumSteps), [quantumSteps]);
 
@@ -168,6 +245,14 @@ export default function App() {
     () => winnowChannel.map((d) => d.currentMessage).filter((m): m is PublicChannelMessage => Boolean(m)),
     [winnowChannel]
   );
+  const bbbssMessages = useMemo(
+    () => bbbssChannel.map((d) => d.currentMessage).filter((m): m is PublicChannelMessage => Boolean(m)),
+    [bbbssChannel]
+  );
+  const privacyAmpMessages = useMemo(
+    () => privacyAmpChannel.map((d) => d.currentMessage).filter((m): m is PublicChannelMessage => Boolean(m)),
+    [privacyAmpChannel]
+  );
   const bb84Messages = useMemo(
     () => bb84Channel.map((d) => d.currentMessage).filter((m): m is PublicChannelMessage => Boolean(m)),
     [bb84Channel]
@@ -178,9 +263,13 @@ export default function App() {
       ? cascadeSteps.length
       : activeAlgorithm === 'winnow'
         ? winnowSteps.length
-        : activeAlgorithm === 'bb84'
-          ? bb84Steps.length
-          : quantumSteps.length;
+        : activeAlgorithm === 'bbbss'
+          ? bbbssSteps.length
+          : activeAlgorithm === 'privacyamp'
+            ? privacyAmpSteps.length
+            : activeAlgorithm === 'bb84'
+              ? bb84Steps.length
+              : quantumSteps.length;
   const safeStepIdx = Math.min(currentStep, Math.max(0, totalSteps - 1));
 
   // Playback timer
@@ -246,6 +335,15 @@ export default function App() {
   }, []);
 
   const handleNavigate = (view: AppView, algorithm?: AlgorithmId) => {
+    if (view === 'math') {
+      if (activeView === 'stage') {
+        setMathReturnContext({ algorithm: activeAlgorithm, stepIndex: safeStepIdx });
+      }
+      setIsPlaying(false);
+      setActiveMathLessonId(null);
+      setActiveView('math');
+      return;
+    }
     setActiveView(view);
     if (algorithm && algorithm !== activeAlgorithm) {
       setActiveAlgorithm(algorithm);
@@ -253,6 +351,25 @@ export default function App() {
     } else if (view !== 'stage') {
       setIsPlaying(false);
     }
+  };
+
+  const handleOpenMathFromStage = (conceptId?: string) => {
+    setIsPlaying(false);
+    setMathReturnContext({ algorithm: activeAlgorithm, stepIndex: safeStepIdx });
+    setActiveMathLessonId(conceptId ?? null);
+    setActiveView('math');
+  };
+
+  const handleReturnFromMath = () => {
+    if (!mathReturnContext) {
+      setActiveView('stage');
+      return;
+    }
+    setActiveAlgorithm(mathReturnContext.algorithm);
+    setCurrentStep(mathReturnContext.stepIndex);
+    setIsPlaying(false);
+    setActiveMathLessonId(null);
+    setActiveView('stage');
   };
 
   const handleRandomize = () => {
@@ -276,6 +393,25 @@ export default function App() {
       setWinnowPresetId('custom');
       setWinnowAlice(randomBits(21));
       setWinnowErrors(randomErrors(21, 3));
+    } else if (activeAlgorithm === 'bbbss') {
+      const seed2 = Math.floor(Math.random() * 10000);
+      const runSeed = Math.floor(Math.random() * 100000);
+      setBbbssPresetId('custom');
+      setBbbssAlice(randomBits(16));
+      setBbbssErrors(randomErrors(16, 3));
+      setBbbssPerms([
+        Array.from({ length: 16 }, (_, i) => i),
+        generateBBBSSPermutation(16, seed2),
+      ]);
+      setBbbssSeed(runSeed);
+    } else if (activeAlgorithm === 'privacyamp') {
+      const nextSeed = Math.floor(Math.random() * 100000);
+      setPaPresetId('custom');
+      setPaConfig((prev) => ({
+        ...prev,
+        inputBits: randomBits(Math.max(4, prev.inputBits.length)),
+        seed: nextSeed,
+      }));
     } else if (activeAlgorithm === 'bb84') {
       const newSeed = Math.floor(Math.random() * 100000);
       const cfg = generateRandomBB84Config({
@@ -351,6 +487,65 @@ export default function App() {
         ? prev.filter((i) => i !== globalBitIndex)
         : [...prev, globalBitIndex].sort((a, b) => a - b)
     );
+    resetPlayback();
+  };
+
+  // BBBSS handlers
+  const handleSelectBBBSSPreset = (presetId: string) => {
+    const preset = BBBSS_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setBbbssPresetId(preset.id);
+    setBbbssAlice(preset.aliceBits);
+    setBbbssErrors(preset.errorIndices);
+    setBbbssPerms(preset.permutations);
+    setBbbssDiscardLast(preset.discardLastBit);
+    setBbbssSeed(1992);
+    resetPlayback();
+  };
+
+  const handleToggleBBBSSError = (bitIndex: number) => {
+    setBbbssPresetId('custom');
+    setBbbssErrors((prev) =>
+      prev.includes(bitIndex)
+        ? prev.filter((i) => i !== bitIndex)
+        : [...prev, bitIndex].sort((a, b) => a - b)
+    );
+    resetPlayback();
+  };
+
+  // Privacy Amplification handlers
+  const handleSelectPrivacyAmpPreset = (presetId: string) => {
+    const preset = PRIVACY_AMP_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setPaPresetId(preset.id);
+    setPaConfig(preset.config);
+    resetPlayback();
+  };
+
+  const handleUpdatePrivacyAmpConfig = (patch: Partial<PrivacyAmpConfig>) => {
+    setPaPresetId('custom');
+    setPaConfig((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleOpenPrivacyAmpWithBB84 = (seed: {
+    inputBits: number[];
+    initialRenyiH2: number;
+    leakedM: number;
+    safetyS: number;
+    outputLengthK: number;
+  }) => {
+    const bits = seed.inputBits.length >= 4 ? seed.inputBits : PRIVACY_AMP_PRESETS[0].config.inputBits;
+    setPaPresetId('custom');
+    setPaConfig({
+      inputBits: bits,
+      initialRenyiH2: Math.min(bits.length, Math.max(0, Number(seed.initialRenyiH2.toFixed(1)))),
+      leakedM: Math.max(0, seed.leakedM),
+      confidenceParamS: seed.safetyS,
+      outputLengthK: Math.min(bits.length, Math.max(0, seed.outputLengthK)),
+      epsilon: 1,
+      seed: 9091,
+    });
+    setActiveAlgorithm('privacyamp');
     resetPlayback();
   };
 
@@ -448,6 +643,8 @@ export default function App() {
   // Current step pointers
   const cascadeStep = cascadeSteps[safeStepIdx] ?? cascadeSteps[0];
   const winnowStep = winnowSteps[safeStepIdx] ?? winnowSteps[0];
+  const bbbssStep = bbbssSteps[safeStepIdx] ?? bbbssSteps[0];
+  const privacyAmpStep = privacyAmpSteps[safeStepIdx] ?? privacyAmpSteps[0];
   const bb84Step = bb84Steps[safeStepIdx] ?? bb84Steps[0];
   const quantumStep = quantumSteps[safeStepIdx] ?? quantumSteps[0];
 
@@ -456,18 +653,26 @@ export default function App() {
       ? cascadeMessages
       : activeAlgorithm === 'winnow'
         ? winnowMessages
-        : activeAlgorithm === 'bb84'
-          ? bb84Messages
-          : [];
+        : activeAlgorithm === 'bbbss'
+          ? bbbssMessages
+          : activeAlgorithm === 'privacyamp'
+            ? privacyAmpMessages
+            : activeAlgorithm === 'bb84'
+              ? bb84Messages
+              : [];
 
   const activeTotalLeaked =
     activeAlgorithm === 'cascade'
       ? cascadeStep.parityBitsLeaked
       : activeAlgorithm === 'winnow'
         ? winnowStep.leakedBits
-        : activeAlgorithm === 'bb84'
-          ? bb84Step.leakedTotal
-          : 0;
+        : activeAlgorithm === 'bbbss'
+          ? bbbssStep.netLeakedBits
+          : activeAlgorithm === 'privacyamp'
+            ? privacyAmpStep.leakedM
+            : activeAlgorithm === 'bb84'
+              ? bb84Step.leakedTotal
+              : 0;
 
   const activeRawExposed = activeChannelMessages.reduce(
     (sum, m) => (m.stepIndex <= safeStepIdx && m.keyBitsRevealed ? sum + m.bitsLeaked : sum),
@@ -498,6 +703,39 @@ export default function App() {
     });
     return markers;
   }, [winnowSteps]);
+
+  const bbbssMarkers: ScrubberMarker[] = useMemo(() => {
+    const markers: ScrubberMarker[] = [{ stepIndex: 0, label: 'Start' }];
+    let confirmAdded = false;
+    bbbssSteps.forEach((s, i) => {
+      if (s.kind === 'pass_start') {
+        markers.push({ stepIndex: i, label: `P${s.passIndex + 1}` });
+      } else if (s.kind === 'confirm_start' && !confirmAdded) {
+        confirmAdded = true;
+        markers.push({ stepIndex: i, label: 'BICONF' });
+      } else if (s.kind === 'complete') {
+        markers.push({ stepIndex: i, label: 'Done' });
+      }
+    });
+    return markers;
+  }, [bbbssSteps]);
+
+  const privacyAmpMarkers: ScrubberMarker[] = useMemo(() => {
+    const markers: ScrubberMarker[] = [];
+    let hashAdded = false;
+    privacyAmpSteps.forEach((s, i) => {
+      if (s.kind === 'prior') markers.push({ stepIndex: i, label: 'Prior' });
+      else if (s.kind === 'shannon_vs_renyi') markers.push({ stepIndex: i, label: 'H vs H₂' });
+      else if (s.kind === 'spoiling') markers.push({ stepIndex: i, label: 'Spoiling' });
+      else if (s.kind === 'cachin_bound') markers.push({ stepIndex: i, label: 'Cachin' });
+      else if (s.kind === 'hash_family' && !hashAdded) {
+        hashAdded = true;
+        markers.push({ stepIndex: i, label: 'Hash' });
+      } else if (s.kind === 'theorem1') markers.push({ stepIndex: i, label: 'Thm 1' });
+      else if (s.kind === 'complete') markers.push({ stepIndex: i, label: 'Done' });
+    });
+    return markers;
+  }, [privacyAmpSteps]);
 
   const bb84Markers: ScrubberMarker[] = useMemo(() => {
     const seen = new Set<string>();
@@ -564,8 +802,47 @@ export default function App() {
     [winnowSteps]
   );
 
-  const bb84Timeline: TimelineEntry[] = useMemo(
+  const bbbssTimeline: TimelineEntry[] = useMemo(
     () =>
+      bbbssSteps.map((s, i) => {
+        let groupLabel = 'Setup';
+        if (s.phase === 'complete') groupLabel = 'Result';
+        else if (s.phase === 'pass1') groupLabel = 'Pass 1 (k=4)';
+        else if (s.phase === 'pass2') groupLabel = 'Pass 2 (π₂, k=8)';
+        else if (s.phase === 'confirm') groupLabel = 'BICONF Subsets';
+
+        let tone: TimelineEntry['tone'] = 'neutral';
+        if (s.kind === 'block_parity') tone = s.activeBlockIndex >= 0 && s.blocks[s.activeBlockIndex]?.status === 'odd' ? 'error' : 'match';
+        else if (s.kind === 'binary_search') tone = 'active';
+        else if (s.kind === 'flip_bit') tone = 'match';
+        else if (s.kind === 'discard_last') tone = 'discard';
+        else if (s.kind === 'confirm_parity') tone = s.confirmRounds[s.confirmRounds.length - 1]?.status === 'match' ? 'match' : 'error';
+        else if (s.kind === 'confirm_reset') tone = 'cascade';
+        else if (s.kind === 'complete') tone = s.keyMatch ? 'match' : 'error';
+
+        return { stepIndex: i, title: s.title, groupLabel, subtitle: s.subtitle, tone };
+      }),
+    [bbbssSteps]
+  );
+
+  const privacyAmpTimeline: TimelineEntry[] = useMemo(
+    () =>
+      privacyAmpSteps.map((s, i) => {
+        let groupLabel = s.stageLabel;
+        let tone: TimelineEntry['tone'] = 'neutral';
+        if (s.kind === 'shannon_vs_renyi') tone = 'error';
+        else if (s.kind === 'spoiling') tone = 'cascade';
+        else if (s.kind === 'cachin_bound') tone = 'active';
+        else if (s.kind === 'hash_family') tone = 'active';
+        else if (s.kind === 'theorem1') tone = s.eveLeakBoundBits <= 0.5 ? 'match' : 'error';
+        else if (s.kind === 'toeplitz_row') tone = 'active';
+        else if (s.kind === 'complete') tone = s.outputLengthK > 0 && s.eveLeakBoundBits <= 0.5 ? 'match' : 'cascade';
+        return { stepIndex: i, title: s.title, groupLabel, subtitle: s.subtitle, tone };
+      }),
+    [privacyAmpSteps]
+  );
+
+  const bb84Timeline: TimelineEntry[] = useMemo(() =>
       bb84Steps.map((s, i) => {
         const meta = BB84_PHASE_LIST.find((p) => p.id === s.phase);
         const groupLabel = s.phase === 'complete' ? 'Result' : meta?.label ?? 'Protocol';
@@ -646,6 +923,60 @@ export default function App() {
     },
   ];
 
+  const bbbssMetrics: InspectorMetric[] = [
+    {
+      label: 'Surviving Errors',
+      value: `${bbbssStep.remainingErrorIndices.length} / ${bbbssStep.initialErrorIndices.length}`,
+      tone: bbbssStep.remainingErrorIndices.length === 0 ? 'good' : 'bad',
+    },
+    {
+      label: 'Bits Kept',
+      value: `${bbbssStep.aliceBits.length - bbbssStep.discardedIndices.length} / ${bbbssStep.aliceBits.length}`,
+      tone: 'default',
+    },
+    {
+      label: bbbssStep.discardLastBit ? 'Net Leaked (after drop)' : 'Parities Leaked',
+      value: `${bbbssStep.netLeakedBits}`,
+      tone: bbbssStep.netLeakedBits === 0 ? 'good' : 'warn',
+    },
+    {
+      label: 'BICONF Streak',
+      value: `${bbbssStep.confirmStreak} / ${bbbssStep.confirmTarget}`,
+      tone: bbbssStep.confirmStreak >= bbbssStep.confirmTarget ? 'good' : 'default',
+    },
+  ];
+
+  const privacyAmpMetrics: InspectorMetric[] = [
+    {
+      label: 'Cachin Bound c',
+      value: `${privacyAmpStep.cachinBoundC.toFixed(1)} bits`,
+      tone: privacyAmpStep.cachinBoundC > privacyAmpStep.effectiveOutput ? 'good' : 'warn',
+    },
+    {
+      label: 'Output Key k',
+      value: `${privacyAmpStep.outputLengthK} / ${privacyAmpStep.inputLength} bits`,
+      tone: 'default',
+    },
+    {
+      label: 'Eve Leak Bound',
+      value:
+        privacyAmpStep.outputLengthK === 0
+          ? '—'
+          : `≤ ${privacyAmpStep.eveLeakBoundBits.toFixed(3)} b`,
+      tone:
+        privacyAmpStep.outputLengthK === 0
+          ? 'default'
+          : privacyAmpStep.eveLeakBoundBits <= 0.5
+            ? 'good'
+            : 'bad',
+    },
+    {
+      label: 'Confidence 1 − 2⁻ˢ',
+      value: `≥ ${privacyAmpStep.confidencePct.toFixed(1)}%`,
+      tone: 'good',
+    },
+  ];
+
   const bb84Metrics: InspectorMetric[] = [
     {
       label: 'Sifted Key',
@@ -712,6 +1043,59 @@ export default function App() {
           />
         )}
 
+        {activeView === 'math' && !activeMathLessonId && (
+          <MathHomeView
+            progress={mathProgress}
+            returnContext={mathReturnContext}
+            onOpenLesson={(conceptId) => setActiveMathLessonId(conceptId)}
+            onToggleShowOptional={() =>
+              setMathProgress((prev) => ({ ...prev, showOptional: !prev.showOptional }))
+            }
+            onResetProgress={() =>
+              setMathProgress((prev) => ({
+                ...prev,
+                completedIds: [],
+                quizBestScores: {},
+              }))
+            }
+            onReturnToSimulation={handleReturnFromMath}
+          />
+        )}
+
+        {activeView === 'math' && activeMathLessonId && (() => {
+          const ReadyLesson = READY_LESSONS[activeMathLessonId];
+          const commonProps = {
+            conceptId: activeMathLessonId,
+            isCompleted: mathProgress.completedIds.includes(activeMathLessonId),
+            returnContext: mathReturnContext,
+            onToggleCompleted: (id: string) =>
+              setMathProgress((prev) => toggleConceptCompleted(prev, id)),
+            onOpenLesson: (id: string) => setActiveMathLessonId(id),
+            onOpenMathHome: () => setActiveMathLessonId(null),
+            onReturnToSimulation: handleReturnFromMath,
+            onOpenAlgorithm: (id: AlgorithmId) => {
+              setActiveAlgorithm(id);
+              setActiveView('stage');
+              setActiveMathLessonId(null);
+              resetPlayback();
+            },
+          };
+
+          if (ReadyLesson) {
+            return (
+              <ReadyLesson
+                {...commonProps}
+                bestQuizScore={mathProgress.quizBestScores[activeMathLessonId]}
+                onQuizComplete={(id, scoreFraction) =>
+                  setMathProgress((prev) => recordQuizScore(prev, id, scoreFraction))
+                }
+              />
+            );
+          }
+
+          return <MathLessonPlaceholder {...commonProps} />;
+        })()}
+
         {activeView === 'guide' && (
           <GuideView
             onOpenAlgorithm={(id) => {
@@ -740,7 +1124,7 @@ export default function App() {
               </div>
 
               <div
-                className="inline-flex items-center gap-1 p-1 bg-slate-200/60 rounded-lg self-start lg:self-auto"
+                className="inline-flex items-center gap-1 p-1 bg-slate-200/60 rounded-lg self-start lg:self-auto overflow-x-auto max-w-full subtle-scroll"
                 role="tablist"
                 aria-label="Algorithm animations"
               >
@@ -770,6 +1154,18 @@ export default function App() {
                 })}
               </div>
             </div>
+
+            {/* Prerequisites Chip Panel (click any chip to learn & return to exact step) */}
+            <PrerequisitesPanel
+              algorithmId={activeAlgorithm}
+              completedIds={mathProgress.completedIds}
+              showOptional={mathProgress.showOptional}
+              onToggleShowOptional={() =>
+                setMathProgress((prev) => ({ ...prev, showOptional: !prev.showOptional }))
+              }
+              onOpenConcept={(conceptId) => handleOpenMathFromStage(conceptId)}
+              onOpenMathHome={() => handleOpenMathFromStage()}
+            />
 
             {/* Two-Zone Sandbox Layout */}
             <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-6 items-start">
@@ -813,6 +1209,39 @@ export default function App() {
                   />
                 )}
 
+                {activeAlgorithm === 'bbbss' && (
+                  <BBBSSStage
+                    step={bbbssStep}
+                    presets={BBBSS_PRESETS}
+                    activePresetId={bbbssPresetId}
+                    discardLastBit={bbbssDiscardLast}
+                    revealErrors={revealErrors}
+                    onSelectPreset={handleSelectBBBSSPreset}
+                    onToggleDiscardLastBit={() => {
+                      setBbbssDiscardLast((d) => !d);
+                      resetPlayback();
+                    }}
+                    onToggleRevealErrors={() => setRevealErrors((r) => !r)}
+                    onToggleBitError={handleToggleBBBSSError}
+                    onClearErrors={() => {
+                      setBbbssPresetId('custom');
+                      setBbbssErrors([]);
+                      resetPlayback();
+                    }}
+                  />
+                )}
+
+                {activeAlgorithm === 'privacyamp' && (
+                  <PrivacyAmpStage
+                    step={privacyAmpStep}
+                    presets={PRIVACY_AMP_PRESETS}
+                    activePresetId={paPresetId}
+                    config={paConfig}
+                    onSelectPreset={handleSelectPrivacyAmpPreset}
+                    onUpdateConfig={handleUpdatePrivacyAmpConfig}
+                  />
+                )}
+
                 {activeAlgorithm === 'bb84' && (
                   <BB84Stage
                     step={bb84Step}
@@ -821,6 +1250,8 @@ export default function App() {
                     bitCount={bb84Length}
                     eveMode={bb84EveMode}
                     reconcileMethod={bb84ReconcileMethod}
+                    paMode={bb84PaMode}
+                    paSafetyS={bb84PaSafetyS}
                     revealSecrets={revealErrors}
                     onSelectPreset={handleSelectBB84Preset}
                     onChangeBitCount={handleChangeBB84BitCount}
@@ -833,12 +1264,19 @@ export default function App() {
                       setBb84ReconcileMethod(method);
                       resetPlayback();
                     }}
+                    onChangePaMode={(mode) => {
+                      setBb84PaMode(mode);
+                    }}
+                    onChangePaSafetyS={(s) => {
+                      setBb84PaSafetyS(s);
+                    }}
                     onToggleRevealSecrets={() => setRevealErrors((r) => !r)}
                     onJumpToPhase={handleJumpToBB84Phase}
                     onOpenStandaloneAlgorithm={(id) => {
                       setActiveAlgorithm(id);
                       resetPlayback();
                     }}
+                    onOpenPrivacyAmpWithKey={handleOpenPrivacyAmpWithBB84}
                   />
                 )}
 
@@ -875,9 +1313,13 @@ export default function App() {
                       ? cascadeMarkers
                       : activeAlgorithm === 'winnow'
                         ? winnowMarkers
-                        : activeAlgorithm === 'bb84'
-                          ? bb84Markers
-                          : quantumMarkers
+                        : activeAlgorithm === 'bbbss'
+                          ? bbbssMarkers
+                          : activeAlgorithm === 'privacyamp'
+                            ? privacyAmpMarkers
+                            : activeAlgorithm === 'bb84'
+                              ? bb84Markers
+                              : quantumMarkers
                   }
                   onTogglePlay={handleTogglePlay}
                   onStepBack={() => {
@@ -954,6 +1396,58 @@ export default function App() {
                   formulaResult={winnowStep.formulaResult}
                   metrics={winnowMetrics}
                   timeline={winnowTimeline}
+                  currentStepIndex={safeStepIdx}
+                  onJumpToStep={(idx) => {
+                    setIsPlaying(false);
+                    setCurrentStep(idx);
+                  }}
+                />
+              )}
+
+              {activeAlgorithm === 'bbbss' && (
+                <StepInspector
+                  stepNumber={bbbssStep.stepNumber}
+                  totalSteps={bbbssSteps.length}
+                  kicker={
+                    bbbssStep.phase === 'pass1'
+                      ? 'BBBSS · Pass 1 (k=4)'
+                      : bbbssStep.phase === 'pass2'
+                        ? 'BBBSS · Pass 2 (π₂, k=8)'
+                        : bbbssStep.phase === 'confirm'
+                          ? 'BBBSS · BICONF Confirmation'
+                          : bbbssStep.phase === 'complete'
+                            ? 'Complete'
+                            : 'BBBSS (1992)'
+                  }
+                  title={bbbssStep.title}
+                  subtitle={bbbssStep.subtitle}
+                  explanation={bbbssStep.explanation}
+                  channelDisclosure={bbbssChannel[safeStepIdx]}
+                  formula={bbbssStep.formula}
+                  formulaResult={bbbssStep.formulaResult}
+                  metrics={bbbssMetrics}
+                  timeline={bbbssTimeline}
+                  currentStepIndex={safeStepIdx}
+                  onJumpToStep={(idx) => {
+                    setIsPlaying(false);
+                    setCurrentStep(idx);
+                  }}
+                />
+              )}
+
+              {activeAlgorithm === 'privacyamp' && (
+                <StepInspector
+                  stepNumber={privacyAmpStep.stepNumber}
+                  totalSteps={privacyAmpSteps.length}
+                  kicker={`Ch. 6.3.1 · ${privacyAmpStep.stageLabel}`}
+                  title={privacyAmpStep.title}
+                  subtitle={privacyAmpStep.subtitle}
+                  explanation={privacyAmpStep.explanation}
+                  channelDisclosure={privacyAmpChannel[safeStepIdx]}
+                  formula={privacyAmpStep.formula}
+                  formulaResult={privacyAmpStep.formulaResult}
+                  metrics={privacyAmpMetrics}
+                  timeline={privacyAmpTimeline}
                   currentStepIndex={safeStepIdx}
                   onJumpToStep={(idx) => {
                     setIsPlaying(false);
