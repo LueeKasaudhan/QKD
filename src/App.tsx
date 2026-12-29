@@ -17,6 +17,13 @@ import {
   runCascadeProtocol,
 } from './algorithms/cascade';
 import {
+  deriveBB84Channel,
+  deriveCascadeChannel,
+  deriveQuantumChannel,
+  deriveWinnowChannel,
+  PublicChannelMessage,
+} from './algorithms/publicChannel';
+import {
   CircuitOp,
   GateType,
   QUANTUM_PRESETS,
@@ -34,6 +41,7 @@ import { CascadeStage } from './components/CascadeStage';
 import { GuideView } from './components/GuideView';
 import { LibraryView } from './components/LibraryView';
 import { PlaybackBar, ScrubberMarker } from './components/PlaybackBar';
+import { PublicChannelLog } from './components/PublicChannelLog';
 import { QuantumCircuitStage } from './components/QuantumCircuitStage';
 import {
   InspectorMetric,
@@ -81,6 +89,7 @@ export default function App() {
 
   // BB84 scenario state
   const [bb84PresetId, setBb84PresetId] = useState(BB84_PRESETS[0].id);
+  const [bb84Length, setBb84Length] = useState<number>(BB84_PRESETS[0].aliceBits.length);
   const [bb84AliceBits, setBb84AliceBits] = useState<(0 | 1)[]>(BB84_PRESETS[0].aliceBits);
   const [bb84AliceBases, setBb84AliceBases] = useState<Basis[]>(BB84_PRESETS[0].aliceBases);
   const [bb84BobBases, setBb84BobBases] = useState<Basis[]>(BB84_PRESETS[0].bobBases);
@@ -146,6 +155,24 @@ export default function App() {
     [quantumNumQubits, quantumOps]
   );
 
+  const cascadeChannel = useMemo(() => deriveCascadeChannel(cascadeSteps), [cascadeSteps]);
+  const winnowChannel = useMemo(() => deriveWinnowChannel(winnowSteps), [winnowSteps]);
+  const bb84Channel = useMemo(() => deriveBB84Channel(bb84Steps), [bb84Steps]);
+  const quantumChannel = useMemo(() => deriveQuantumChannel(quantumSteps), [quantumSteps]);
+
+  const cascadeMessages = useMemo(
+    () => cascadeChannel.map((d) => d.currentMessage).filter((m): m is PublicChannelMessage => Boolean(m)),
+    [cascadeChannel]
+  );
+  const winnowMessages = useMemo(
+    () => winnowChannel.map((d) => d.currentMessage).filter((m): m is PublicChannelMessage => Boolean(m)),
+    [winnowChannel]
+  );
+  const bb84Messages = useMemo(
+    () => bb84Channel.map((d) => d.currentMessage).filter((m): m is PublicChannelMessage => Boolean(m)),
+    [bb84Channel]
+  );
+
   const totalSteps =
     activeAlgorithm === 'cascade'
       ? cascadeSteps.length
@@ -159,7 +186,7 @@ export default function App() {
   // Playback timer
   useEffect(() => {
     if (!isPlaying || activeView !== 'stage') return;
-    const baseMs = activeAlgorithm === 'bb84' ? 1850 : activeAlgorithm === 'cascade' ? 1450 : 1650;
+    const baseMs = activeAlgorithm === 'bb84' ? 1400 : activeAlgorithm === 'cascade' ? 1450 : 1650;
     const interval = window.setInterval(() => {
       setCurrentStep((prev) => {
         if (prev >= totalSteps - 1) {
@@ -252,7 +279,7 @@ export default function App() {
     } else if (activeAlgorithm === 'bb84') {
       const newSeed = Math.floor(Math.random() * 100000);
       const cfg = generateRandomBB84Config({
-        length: 24,
+        length: bb84Length,
         seed: newSeed,
         eveMode: bb84EveMode,
         reconcileMethod: bb84ReconcileMethod,
@@ -332,6 +359,7 @@ export default function App() {
     const preset = BB84_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
     setBb84PresetId(preset.id);
+    setBb84Length(preset.aliceBits.length);
     setBb84AliceBits(preset.aliceBits);
     setBb84AliceBases(preset.aliceBases);
     setBb84BobBases(preset.bobBases);
@@ -339,6 +367,25 @@ export default function App() {
     setBb84NoiseIndices(preset.noiseIndices);
     setBb84ReconcileMethod(preset.reconcileMethod);
     setBb84Seed(preset.seed);
+    resetPlayback();
+  };
+
+  const handleChangeBB84BitCount = (count: number) => {
+    const clamped = Math.min(64, Math.max(6, count));
+    const newSeed = Math.floor(Math.random() * 100000);
+    const cfg = generateRandomBB84Config({
+      length: clamped,
+      seed: newSeed,
+      eveMode: bb84EveMode,
+      reconcileMethod: bb84ReconcileMethod,
+    });
+    setBb84PresetId('custom');
+    setBb84Length(clamped);
+    setBb84Seed(newSeed);
+    setBb84AliceBits(cfg.aliceBits);
+    setBb84AliceBases(cfg.aliceBases);
+    setBb84BobBases(cfg.bobBases);
+    setBb84NoiseIndices(cfg.noiseIndices);
     resetPlayback();
   };
 
@@ -403,6 +450,29 @@ export default function App() {
   const winnowStep = winnowSteps[safeStepIdx] ?? winnowSteps[0];
   const bb84Step = bb84Steps[safeStepIdx] ?? bb84Steps[0];
   const quantumStep = quantumSteps[safeStepIdx] ?? quantumSteps[0];
+
+  const activeChannelMessages =
+    activeAlgorithm === 'cascade'
+      ? cascadeMessages
+      : activeAlgorithm === 'winnow'
+        ? winnowMessages
+        : activeAlgorithm === 'bb84'
+          ? bb84Messages
+          : [];
+
+  const activeTotalLeaked =
+    activeAlgorithm === 'cascade'
+      ? cascadeStep.parityBitsLeaked
+      : activeAlgorithm === 'winnow'
+        ? winnowStep.leakedBits
+        : activeAlgorithm === 'bb84'
+          ? bb84Step.leakedTotal
+          : 0;
+
+  const activeRawExposed = activeChannelMessages.reduce(
+    (sum, m) => (m.stepIndex <= safeStepIdx && m.keyBitsRevealed ? sum + m.bitsLeaked : sum),
+    0
+  );
 
   // Markers
   const cascadeMarkers: ScrubberMarker[] = useMemo(() => {
@@ -748,10 +818,12 @@ export default function App() {
                     step={bb84Step}
                     presets={BB84_PRESETS}
                     activePresetId={bb84PresetId}
+                    bitCount={bb84Length}
                     eveMode={bb84EveMode}
                     reconcileMethod={bb84ReconcileMethod}
                     revealSecrets={revealErrors}
                     onSelectPreset={handleSelectBB84Preset}
+                    onChangeBitCount={handleChangeBB84BitCount}
                     onChangeEveMode={(mode) => {
                       setBb84PresetId('custom');
                       setBb84EveMode(mode);
@@ -823,6 +895,19 @@ export default function App() {
                   }}
                   onChangeSpeed={setSpeed}
                 />
+
+                {activeAlgorithm !== 'quantum' && (
+                  <PublicChannelLog
+                    messages={activeChannelMessages}
+                    currentStepIndex={safeStepIdx}
+                    totalLeakedBits={activeTotalLeaked}
+                    rawBitsExposedCount={activeRawExposed}
+                    onJumpToStep={(idx) => {
+                      setIsPlaying(false);
+                      setCurrentStep(idx);
+                    }}
+                  />
+                )}
               </div>
 
               {activeAlgorithm === 'cascade' && (
@@ -839,6 +924,7 @@ export default function App() {
                   title={cascadeStep.title}
                   subtitle={cascadeStep.subtitle}
                   explanation={cascadeStep.explanation}
+                  channelDisclosure={cascadeChannel[safeStepIdx]}
                   formula={cascadeStep.formula}
                   formulaResult={cascadeStep.formulaResult}
                   metrics={cascadeMetrics}
@@ -863,6 +949,7 @@ export default function App() {
                   title={winnowStep.title}
                   subtitle={winnowStep.subtitle}
                   explanation={winnowStep.explanation}
+                  channelDisclosure={winnowChannel[safeStepIdx]}
                   formula={winnowStep.formula}
                   formulaResult={winnowStep.formulaResult}
                   metrics={winnowMetrics}
@@ -889,6 +976,7 @@ export default function App() {
                   title={bb84Step.title}
                   subtitle={bb84Step.subtitle}
                   explanation={bb84Step.explanation}
+                  channelDisclosure={bb84Channel[safeStepIdx]}
                   formula={bb84Step.formula}
                   formulaResult={bb84Step.formulaResult}
                   metrics={bb84Metrics}
@@ -909,6 +997,7 @@ export default function App() {
                   title={quantumStep.title}
                   subtitle={quantumStep.subtitle}
                   explanation={quantumStep.explanation}
+                  channelDisclosure={quantumChannel[safeStepIdx]}
                   formula={quantumStep.formula}
                   formulaResult={quantumStep.formulaResult}
                   metrics={quantumMetrics}

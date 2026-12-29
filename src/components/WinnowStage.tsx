@@ -172,7 +172,7 @@ export function WinnowStage({
                           : 'bg-white border-slate-200'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono mb-2">
+                  <div className="flex items-center justify-between gap-2 text-xs font-mono mb-2">
                     <span className="font-semibold text-slate-800">
                       Block {blk.blockIndex + 1}
                     </span>
@@ -210,7 +210,7 @@ export function WinnowStage({
                           title={`Block ${blk.blockIndex + 1}, pos ${localPos} (global b${gIdx})`}
                           className={`rounded border py-1 text-center font-mono tabular-nums transition-colors cursor-pointer ${cls}`}
                         >
-                          <div className="text-[8px] text-slate-400 leading-none">{localPos}</div>
+                          <div className="text-xs text-slate-400 leading-none">{localPos}</div>
                           <div className="text-xs leading-tight mt-0.5">{step.bobBits[gIdx]}</div>
                         </button>
                       );
@@ -218,7 +218,7 @@ export function WinnowStage({
                   </div>
 
                   {/* Compact summary line */}
-                  <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] font-mono text-slate-500 tabular-nums">
+                  <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between text-xs font-mono text-slate-500 tabular-nums">
                     <span>
                       S<sub>d</sub>:{' '}
                       {blk.diffSyndrome ? blk.diffSyndrome.join('') : blk.skippedSyndrome ? 'skip' : '···'}
@@ -254,11 +254,11 @@ export function WinnowStage({
             </div>
 
             <div className="overflow-x-auto subtle-scroll pb-2">
-              <div className="min-w-[680px] space-y-4">
+              <div className="min-w-[780px] space-y-4">
                 {/* Matrix H + Syndrome Vectors Grid */}
                 <div className="grid grid-cols-[120px_repeat(7,minmax(0,1fr))_20px_72px_72px_72px] gap-1.5 items-center">
                   {/* Column Headers */}
-                  <div className="text-[11px] font-mono text-slate-400">Local Pos</div>
+                  <div className="text-xs font-mono text-slate-400">Local Pos</div>
                   {BIN_LABELS.map((bin, col) => {
                     const localPos = col + 1;
                     const isTarget =
@@ -278,20 +278,20 @@ export function WinnowStage({
                         }`}
                       >
                         <div className="text-xs font-semibold">{localPos}</div>
-                        <div className="text-[10px] text-slate-400 leading-none mt-0.5">
+                        <div className="text-xs text-slate-400 leading-none mt-0.5">
                           {bin}
                         </div>
                       </div>
                     );
                   })}
                   <div />
-                  <div className="text-center text-[11px] font-mono font-semibold text-slate-700">
+                  <div className="text-center text-xs font-mono font-semibold text-slate-700">
                     S<sub>A</sub>
                   </div>
-                  <div className="text-center text-[11px] font-mono font-semibold text-slate-700">
+                  <div className="text-center text-xs font-mono font-semibold text-slate-700">
                     S<sub>B</sub>
                   </div>
-                  <div className="text-center text-[11px] font-mono font-semibold text-slate-900">
+                  <div className="text-center text-xs font-mono font-semibold text-slate-900">
                     S<sub>A</sub>⊕S<sub>B</sub>
                   </div>
 
@@ -319,7 +319,7 @@ export function WinnowStage({
                           }`}
                         >
                           {meta.label}{' '}
-                          <span className="text-[10px] text-slate-400">(w={meta.weight})</span>
+                          <span className="text-xs text-slate-400">(w={meta.weight})</span>
                         </div>
 
                         {HAMMING_H[meta.row].map((entry, col) => {
@@ -425,7 +425,7 @@ export function WinnowStage({
                     );
                   })}
                   <div />
-                  <div className="col-span-3 text-[11px] font-mono text-slate-500 pl-1">
+                  <div className="col-span-3 text-xs font-mono text-slate-500 pl-1">
                     {activeBlock.alicePreParity !== null
                       ? `Pre-parity P_A = ${activeBlock.alicePreParity}`
                       : '7-bit codeword'}
@@ -482,14 +482,14 @@ export function WinnowStage({
                         >
                           {step.bobBits[gIdx]}
                         </button>
-                        <span className={`text-[9px] font-mono leading-none ${capTone}`}>
+                        <span className={`text-xs font-mono leading-none ${capTone}`}>
                           {caption}
                         </span>
                       </div>
                     );
                   })}
                   <div />
-                  <div className="col-span-3 text-[11px] font-mono text-slate-500 pl-1">
+                  <div className="col-span-3 text-xs font-mono text-slate-500 pl-1">
                     {activeBlock.bobPreParity !== null
                       ? `Pre-parity P_B = ${activeBlock.bobPreParity}`
                       : activeBlock.diffSyndromeDecimal !== null

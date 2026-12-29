@@ -47,7 +47,7 @@ export function BlochSphere({ vector, label, size = 188 }: BlochSphereProps) {
 
   return (
     <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-3 flex flex-col items-center">
-      <div className="w-full flex items-center justify-between text-[11px] font-mono mb-1 px-1">
+      <div className="w-full flex items-center justify-between text-xs font-mono mb-1 px-1">
         <span className="font-semibold text-slate-800">{label}</span>
         <span className={isEntangled ? 'text-amber-700 font-semibold' : 'text-emerald-700'}>
           {isEntangled ? `|r|=${vector.purity.toFixed(2)} Entangled` : 'Pure'}
@@ -75,22 +75,22 @@ export function BlochSphere({ vector, label, size = 188 }: BlochSphereProps) {
         <line x1={pYNeg.px} y1={pYNeg.py} x2={pYPos.px} y2={pYPos.py} stroke="#94A3B8" strokeWidth="1" />
 
         {/* Axis labels */}
-        <text x={pZPos.px} y={pZPos.py - 8} textAnchor="middle" className="text-[10px] font-mono font-semibold" fill="#0F172A">
+        <text x={pZPos.px} y={pZPos.py - 8} textAnchor="middle" className="text-xs font-mono font-semibold" fill="#0F172A">
           |0⟩
         </text>
-        <text x={pZNeg.px} y={pZNeg.py + 14} textAnchor="middle" className="text-[10px] font-mono font-semibold" fill="#0F172A">
+        <text x={pZNeg.px} y={pZNeg.py + 14} textAnchor="middle" className="text-xs font-mono font-semibold" fill="#0F172A">
           |1⟩
         </text>
-        <text x={pXPos.px - 10} y={pXPos.py + 12} textAnchor="end" className="text-[9px] font-mono" fill="#64748B">
+        <text x={pXPos.px - 10} y={pXPos.py + 12} textAnchor="end" className="text-xs font-mono" fill="#64748B">
           |+⟩
         </text>
-        <text x={pXNeg.px + 8} y={pXNeg.py - 4} textAnchor="start" className="text-[9px] font-mono" fill="#64748B">
+        <text x={pXNeg.px + 8} y={pXNeg.py - 4} textAnchor="start" className="text-xs font-mono" fill="#64748B">
           |−⟩
         </text>
-        <text x={pYPos.px + 8} y={pYPos.py + 3} textAnchor="start" className="text-[9px] font-mono" fill="#64748B">
+        <text x={pYPos.px + 8} y={pYPos.py + 3} textAnchor="start" className="text-xs font-mono" fill="#64748B">
           |+i⟩
         </text>
-        <text x={pYNeg.px - 8} y={pYNeg.py + 3} textAnchor="end" className="text-[9px] font-mono" fill="#64748B">
+        <text x={pYNeg.px - 8} y={pYNeg.py + 3} textAnchor="end" className="text-xs font-mono" fill="#64748B">
           |−i⟩
         </text>
 
@@ -141,7 +141,7 @@ export function BlochSphere({ vector, label, size = 188 }: BlochSphereProps) {
         <circle cx={cx} cy={cy} r="2.2" fill="#334155" />
       </svg>
 
-      <div className="text-[10px] font-mono tabular-nums text-slate-500 mt-0.5">
+      <div className="text-xs font-mono tabular-nums text-slate-500 mt-0.5">
         ({vector.x.toFixed(2)}, {vector.y.toFixed(2)}, {vector.z.toFixed(2)})
       </div>
     </div>

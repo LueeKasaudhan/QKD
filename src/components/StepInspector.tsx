@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import { AlertTriangle, Eye, Lock, Radio } from 'lucide-react';
+import { ShareStatus, StepChannelDisclosure } from '../algorithms/publicChannel';
 
 export interface TimelineEntry {
   stepIndex: number;
@@ -21,6 +23,7 @@ interface StepInspectorProps {
   title: string;
   subtitle: string;
   explanation: string;
+  channelDisclosure?: StepChannelDisclosure;
   formula?: string;
   formulaResult?: string;
   metrics: InspectorMetric[];
@@ -47,6 +50,36 @@ const TONE_GLYPH: Record<TimelineEntry['tone'], string> = {
   discard: '×',
 };
 
+const DISCLOSURE_STYLE: Record<
+  ShareStatus,
+  { container: string; heading: string; label: string; Icon: typeof Lock }
+> = {
+  none: {
+    container: 'bg-emerald-50/60 border-emerald-200/80',
+    heading: 'text-emerald-800',
+    label: 'No raw bits shared publicly',
+    Icon: Lock,
+  },
+  metadata: {
+    container: 'bg-sky-50/70 border-sky-200/80',
+    heading: 'text-sky-800',
+    label: 'Metadata only — no raw bits shared',
+    Icon: Radio,
+  },
+  partial: {
+    container: 'bg-amber-50/70 border-amber-200/80',
+    heading: 'text-amber-800',
+    label: 'Parity / syndrome only — raw bits stay secret',
+    Icon: Eye,
+  },
+  revealed: {
+    container: 'bg-rose-50/80 border-rose-200',
+    heading: 'text-rose-800',
+    label: 'Raw sample bits revealed (discarded immediately)',
+    Icon: AlertTriangle,
+  },
+};
+
 export function StepInspector({
   stepNumber,
   totalSteps,
@@ -54,6 +87,7 @@ export function StepInspector({
   title,
   subtitle,
   explanation,
+  channelDisclosure,
   formula,
   formulaResult,
   metrics,
@@ -101,6 +135,33 @@ export function StepInspector({
           {explanation}
         </p>
 
+        {channelDisclosure && (() => {
+          const cfg = DISCLOSURE_STYLE[channelDisclosure.status];
+          const StatusIcon = cfg.Icon;
+          return (
+            <div className={`mt-4 rounded-lg border px-3.5 py-3 text-xs ${cfg.container}`}>
+              <div className={`flex items-center gap-1.5 font-semibold ${cfg.heading}`}>
+                <StatusIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Public Channel: {cfg.label}</span>
+              </div>
+              <dl className="mt-2 space-y-1 text-slate-700">
+                <div className="flex gap-1.5">
+                  <dt className="font-semibold text-slate-900 shrink-0">Alice:</dt>
+                  <dd className="min-w-0">{channelDisclosure.aliceShares}</dd>
+                </div>
+                <div className="flex gap-1.5">
+                  <dt className="font-semibold text-slate-900 shrink-0">Bob:</dt>
+                  <dd className="min-w-0">{channelDisclosure.bobShares}</dd>
+                </div>
+                <div className="flex gap-1.5 pt-1 border-t border-slate-900/10">
+                  <dt className="font-semibold text-slate-900 shrink-0">Eve learns:</dt>
+                  <dd className="min-w-0">{channelDisclosure.eveLearns}</dd>
+                </div>
+              </dl>
+            </div>
+          );
+        })()}
+
         {formula && (
           <div className="mt-4 pt-3.5 border-t border-slate-100">
             <div className="text-xs font-mono text-slate-900 bg-slate-50 border border-slate-200/80 rounded-lg px-3 py-2.5 overflow-x-auto whitespace-nowrap">
@@ -118,7 +179,7 @@ export function StepInspector({
         <div className="mt-4 pt-3.5 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-2 gap-x-4 gap-y-3">
           {metrics.map((m) => (
             <div key={m.label}>
-              <div className="text-[11px] text-slate-500">{m.label}</div>
+              <div className="text-xs text-slate-500">{m.label}</div>
               <div
                 className={`text-base font-mono font-semibold tabular-nums mt-0.5 ${
                   m.tone === 'good'
@@ -149,7 +210,7 @@ export function StepInspector({
         <div className="overflow-y-auto subtle-scroll p-2 space-y-3">
           {grouped.map((group) => (
             <div key={`${group.label}-${group.items[0].stepIndex}`}>
-              <div className="px-3 py-1 text-[11px] font-semibold text-slate-500">
+              <div className="px-3 py-1 text-xs font-semibold text-slate-500">
                 {group.label}
               </div>
               <div className="space-y-0.5">
@@ -187,7 +248,7 @@ export function StepInspector({
                           >
                             {item.title}
                           </span>
-                          <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                          <span className="text-xs font-mono tabular-nums text-slate-400 shrink-0">
                             {item.stepIndex + 1}
                           </span>
                         </div>

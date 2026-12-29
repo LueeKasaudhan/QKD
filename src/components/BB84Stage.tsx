@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -6,6 +6,8 @@ import {
   Eye,
   EyeOff,
   Lock,
+  Minus,
+  Plus,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
@@ -25,10 +27,12 @@ interface BB84StageProps {
   step: BB84Step;
   presets: BB84Preset[];
   activePresetId: string;
+  bitCount: number;
   eveMode: EveMode;
   reconcileMethod: ReconcileMethod;
   revealSecrets: boolean;
   onSelectPreset: (id: string) => void;
+  onChangeBitCount: (count: number) => void;
   onChangeEveMode: (mode: EveMode) => void;
   onChangeReconcileMethod: (method: ReconcileMethod) => void;
   onToggleRevealSecrets: () => void;
@@ -40,10 +44,12 @@ export function BB84Stage({
   step,
   presets,
   activePresetId,
+  bitCount,
   eveMode,
   reconcileMethod,
   revealSecrets,
   onSelectPreset,
+  onChangeBitCount,
   onChangeEveMode,
   onChangeReconcileMethod,
   onToggleRevealSecrets,
@@ -51,17 +57,46 @@ export function BB84Stage({
   onOpenStandaloneAlgorithm,
 }: BB84StageProps) {
   const [inspectedQubit, setInspectedQubit] = useState<number | null>(null);
+  const [draftCount, setDraftCount] = useState(String(bitCount));
+  const activeQubitCellRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setDraftCount(String(bitCount));
+  }, [bitCount]);
 
   const selectedQubitIndex =
     inspectedQubit !== null
-      ? inspectedQubit
+      ? Math.min(inspectedQubit, Math.max(0, step.qubits.length - 1))
       : step.activeQubitIndex !== null
         ? step.activeQubitIndex
         : 0;
   const activeQubit = step.qubits[selectedQubitIndex] ?? step.qubits[0];
 
+  useEffect(() => {
+    if (step.activeQubitIndex !== null && inspectedQubit === null) {
+      activeQubitCellRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        inline: 'nearest',
+        block: 'nearest',
+      });
+    }
+  }, [step.activeQubitIndex, inspectedQubit]);
+
+  const commitBitCount = (raw: string) => {
+    const parsed = parseInt(raw, 10);
+    if (Number.isNaN(parsed)) {
+      setDraftCount(String(bitCount));
+      return;
+    }
+    const clamped = Math.min(64, Math.max(6, parsed));
+    setDraftCount(String(clamped));
+    if (clamped !== bitCount) {
+      setInspectedQubit(null);
+      onChangeBitCount(clamped);
+    }
+  };
+
   const isPrepareOrTransmit = step.phase === 'prepare' || step.phase === 'transmit';
-  const showSiftOrLater = step.phaseIndex >= 2;
 
   return (
     <div className="space-y-4">
@@ -88,15 +123,64 @@ export function BB84Stage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Variable bit count selector */}
+          <div
+            className="inline-flex items-center gap-1 p-1 bg-slate-200/60 rounded-lg"
+            role="group"
+            aria-label="Number of qubits to transfer"
+          >
+            <span className="px-2 text-xs font-medium text-slate-600">Bits</span>
+            <button
+              type="button"
+              onClick={() => {
+                setInspectedQubit(null);
+                onChangeBitCount(Math.max(6, bitCount - 1));
+              }}
+              disabled={bitCount <= 6}
+              aria-label="Decrease qubit count"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-md bg-white/80 hover:bg-white text-slate-700 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <input
+              type="number"
+              min={6}
+              max={64}
+              value={draftCount}
+              onChange={(e) => setDraftCount(e.target.value)}
+              onBlur={() => commitBitCount(draftCount)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitBitCount(draftCount);
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
+              aria-label="Qubit count (6 to 64)"
+              className="w-11 h-7 text-center text-xs font-mono font-semibold tabular-nums bg-white border border-slate-300/80 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-600"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setInspectedQubit(null);
+                onChangeBitCount(Math.min(64, bitCount + 1));
+              }}
+              disabled={bitCount >= 64}
+              aria-label="Increase qubit count"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-md bg-white/80 hover:bg-white text-slate-700 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
           {/* Eve toggle */}
           <div className="inline-flex items-center gap-1 p-1 bg-slate-200/60 rounded-lg">
-            <span className="px-2 text-[11px] font-medium text-slate-600">Eve</span>
+            <span className="px-2 text-xs font-medium text-slate-600">Eve</span>
             {(['off', 'half', 'full'] as EveMode[]).map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => onChangeEveMode(m)}
-                className={`px-2 py-1 text-[11px] font-mono rounded-md transition-colors cursor-pointer ${
+                className={`px-2 py-1 text-xs font-mono rounded-md transition-colors cursor-pointer ${
                   eveMode === m
                     ? m === 'off'
                       ? 'bg-white text-emerald-700 font-semibold shadow-sm'
@@ -116,7 +200,7 @@ export function BB84Stage({
                 key={m}
                 type="button"
                 onClick={() => onChangeReconcileMethod(m)}
-                className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors capitalize cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors capitalize cursor-pointer ${
                   reconcileMethod === m
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -187,137 +271,169 @@ export function BB84Stage({
           })}
         </nav>
 
-        {/* Zone A: All 24 Qubits Register Strip (always visible for global orientation) */}
+        {/* Zone A: All N Qubits Register Strip (always visible, scrollable with sticky labels) */}
         <section>
           <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
             <h3 className="text-sm font-semibold text-slate-900">
               Quantum Register ({step.qubits.length} qubits)
             </h3>
             <span className="text-xs text-slate-500">
-              Click any qubit to inspect its polarization on the optical bench
+              {step.activeQubitIndex !== null
+                ? `Active: q${step.activeQubitIndex} · click any qubit to inspect on bench`
+                : 'Click any qubit to inspect its polarization on the optical bench'}
             </span>
           </div>
 
-          <div className="overflow-x-auto subtle-scroll pb-1">
-            <div className="min-w-[880px] grid grid-cols-[64px_repeat(24,minmax(0,1fr))] gap-1 items-center text-center font-mono">
-              {/* Index */}
-              <div className="text-left text-[10px] text-slate-400">Qubit</div>
-              {step.qubits.map((q) => (
-                <button
-                  key={`idx-${q.index}`}
-                  type="button"
-                  onClick={() => setInspectedQubit(q.index)}
-                  className={`text-[10px] tabular-nums py-0.5 rounded cursor-pointer ${
-                    selectedQubitIndex === q.index
-                      ? 'bg-sky-700 text-white font-semibold'
-                      : 'text-slate-400 hover:text-slate-800'
-                  }`}
-                >
-                  {q.index}
-                </button>
-              ))}
-
-              {/* Alice Basis + Polarization */}
-              <div className="text-left text-[10px] font-sans font-medium text-slate-700">Alice</div>
-              {step.qubits.map((q) => {
-                const siftedChecked = q.index < step.siftRevealedCount;
-                const droppedInSift = siftedChecked && !q.basisMatch;
-                const isSelected = selectedQubitIndex === q.index;
-
-                return (
+          <div className="overflow-x-auto subtle-scroll pb-2">
+            <div className="inline-flex flex-col gap-1.5 min-w-full font-mono text-center">
+              {/* Index row */}
+              <div className="flex items-center gap-1.5">
+                <div className="w-[68px] shrink-0 sticky left-0 bg-white z-10 text-left text-xs font-sans font-medium text-slate-500 pr-2">
+                  Qubit
+                </div>
+                {step.qubits.map((q) => (
                   <button
-                    key={`a-${q.index}`}
+                    key={`idx-${q.index}`}
+                    ref={selectedQubitIndex === q.index ? activeQubitCellRef : null}
                     type="button"
                     onClick={() => setInspectedQubit(q.index)}
-                    className={`rounded border py-1 text-[10px] leading-tight cursor-pointer transition-colors ${
-                      droppedInSift
-                        ? 'bg-slate-50 border-slate-100 text-slate-300 line-through'
-                        : isSelected
-                          ? 'bg-sky-50 border-sky-500 text-sky-900 font-semibold'
-                          : q.isSample && step.phaseIndex >= 3
-                            ? 'bg-indigo-50 border-indigo-300 text-indigo-900'
-                            : 'bg-slate-50 border-slate-200 text-slate-800'
+                    className={`w-11 shrink-0 text-xs tabular-nums py-1 rounded cursor-pointer ${
+                      selectedQubitIndex === q.index
+                        ? 'bg-sky-700 text-white font-semibold'
+                        : 'text-slate-500 hover:text-slate-900'
                     }`}
                   >
-                    <div className="text-[11px]">{polarizationSymbol(q.aliceBit, q.aliceBasis)}</div>
-                    <div className="text-[9px] text-slate-500">
-                      {revealSecrets ? `${q.aliceBit}${q.aliceBasis}` : q.aliceBasis}
-                    </div>
+                    {q.index}
                   </button>
-                );
-              })}
+                ))}
+              </div>
+
+              {/* Alice Basis + Polarization */}
+              <div className="flex items-center gap-1.5">
+                <div className="w-[68px] shrink-0 sticky left-0 bg-white z-10 text-left text-xs font-sans font-semibold text-slate-800 pr-2">
+                  Alice
+                </div>
+                {step.qubits.map((q) => {
+                  const siftedChecked = q.index < step.siftRevealedCount;
+                  const droppedInSift = siftedChecked && !q.basisMatch;
+                  const isSelected = selectedQubitIndex === q.index;
+
+                  return (
+                    <button
+                      key={`a-${q.index}`}
+                      type="button"
+                      onClick={() => setInspectedQubit(q.index)}
+                      className={`w-11 shrink-0 rounded-md border py-1.5 text-xs leading-tight cursor-pointer transition-colors ${
+                        droppedInSift
+                          ? 'bg-slate-50 border-slate-100 text-slate-300 line-through'
+                          : isSelected
+                            ? 'bg-sky-50 border-sky-500 text-sky-900 font-semibold'
+                            : q.isSample && step.phaseIndex >= 3
+                              ? 'bg-indigo-50 border-indigo-300 text-indigo-900'
+                              : 'bg-slate-50 border-slate-200 text-slate-800'
+                      }`}
+                    >
+                      <div className="text-sm font-semibold">{polarizationSymbol(q.aliceBit, q.aliceBasis)}</div>
+                      <div className="text-xs text-slate-600 mt-0.5">
+                        {revealSecrets ? `${q.aliceBit}${q.aliceBasis}` : q.aliceBasis}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
 
               {/* Bob Basis + Outcome */}
-              <div className="text-left text-[10px] font-sans font-medium text-slate-700">Bob</div>
-              {step.qubits.map((q) => {
-                const siftedChecked = q.index < step.siftRevealedCount;
-                const droppedInSift = siftedChecked && !q.basisMatch;
-                const isSelected = selectedQubitIndex === q.index;
+              <div className="flex items-center gap-1.5">
+                <div className="w-[68px] shrink-0 sticky left-0 bg-white z-10 text-left text-xs font-sans font-semibold text-slate-800 pr-2">
+                  Bob
+                </div>
+                {step.qubits.map((q) => {
+                  const siftedChecked = q.index < step.siftRevealedCount;
+                  const droppedInSift = siftedChecked && !q.basisMatch;
+                  const isSelected = selectedQubitIndex === q.index;
+                  const sampleRevealed =
+                    q.isSample &&
+                    step.phaseIndex >= 3 &&
+                    step.sampleIndices.indexOf(q.index) < step.sampleTotal;
 
-                let cls = 'bg-slate-50 border-slate-200 text-slate-800';
-                if (droppedInSift || q.discardedInWinnow) {
-                  cls = 'bg-slate-50 border-slate-100 text-slate-300 line-through';
-                } else if (q.reconcileFlipped) {
-                  cls = 'bg-emerald-50 border-emerald-400 text-emerald-900 font-semibold';
-                } else if (q.isSample && step.phaseIndex >= 3) {
-                  cls = q.isError
-                    ? 'bg-rose-50 border-rose-400 text-rose-800 font-semibold'
-                    : 'bg-indigo-50 border-indigo-300 text-indigo-900';
-                } else if (revealSecrets && q.basisMatch && q.isError && step.phaseIndex >= 1) {
-                  cls = 'bg-rose-50 border-rose-300 text-rose-800';
-                } else if (isSelected) {
-                  cls = 'bg-sky-50 border-sky-500 text-sky-900 font-semibold';
-                }
+                  let cls = 'bg-slate-50 border-slate-200 text-slate-800';
+                  if (droppedInSift || q.discardedInWinnow) {
+                    cls = 'bg-slate-50 border-slate-100 text-slate-300 line-through';
+                  } else if (q.reconcileFlipped) {
+                    cls = 'bg-emerald-50 border-emerald-400 text-emerald-900 font-semibold';
+                  } else if (sampleRevealed) {
+                    cls = q.isError
+                      ? 'bg-rose-50 border-rose-400 text-rose-800 font-semibold'
+                      : 'bg-indigo-50 border-indigo-300 text-indigo-900';
+                  } else if (q.isSample && step.phaseIndex >= 3) {
+                    cls = 'bg-indigo-50/50 border-indigo-200 text-indigo-800';
+                  } else if (revealSecrets && q.basisMatch && q.isError && step.phaseIndex >= 1) {
+                    cls = 'bg-rose-50 border-rose-300 text-rose-800';
+                  } else if (isSelected) {
+                    cls = 'bg-sky-50 border-sky-500 text-sky-900 font-semibold';
+                  }
 
-                return (
-                  <button
-                    key={`b-${q.index}`}
-                    type="button"
-                    onClick={() => setInspectedQubit(q.index)}
-                    className={`rounded border py-1 text-[10px] leading-tight cursor-pointer transition-colors ${cls}`}
-                  >
-                    <div className="text-[11px]">{q.bobBasis}</div>
-                    <div className="text-[9px] tabular-nums">
-                      {revealSecrets || (q.isSample && step.phaseIndex >= 3) ? q.bobBit : '·'}
-                    </div>
-                  </button>
-                );
-              })}
+                  return (
+                    <button
+                      key={`b-${q.index}`}
+                      type="button"
+                      onClick={() => setInspectedQubit(q.index)}
+                      className={`w-11 shrink-0 rounded-md border py-1.5 text-xs leading-tight cursor-pointer transition-colors ${cls}`}
+                    >
+                      <div className="text-sm font-semibold">{q.bobBasis}</div>
+                      <div className="text-xs tabular-nums mt-0.5">
+                        {revealSecrets || sampleRevealed ? q.bobBit : '·'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
 
               {/* Status tag row */}
-              <div className="text-left text-[9px] text-slate-400">Role</div>
-              {step.qubits.map((q) => {
-                let tag = '';
-                let tone = 'text-slate-400';
+              <div className="flex items-center gap-1.5">
+                <div className="w-[68px] shrink-0 sticky left-0 bg-white z-10 text-left text-xs font-sans font-medium text-slate-500 pr-2">
+                  Role
+                </div>
+                {step.qubits.map((q) => {
+                  const sampleIdx = step.sampleIndices.indexOf(q.index);
+                  const sampleRevealed =
+                    q.isSample && step.phaseIndex >= 3 && sampleIdx >= 0 && sampleIdx < step.sampleTotal;
 
-                if (q.discardedInWinnow) {
-                  tag = 'DRP';
-                  tone = 'text-slate-400';
-                } else if (q.reconcileFlipped) {
-                  tag = 'FIX';
-                  tone = 'text-emerald-700 font-semibold';
-                } else if (q.isSample && step.phaseIndex >= 3) {
-                  tag = q.isError ? 'ERR' : 'CHK';
-                  tone = q.isError ? 'text-rose-700 font-semibold' : 'text-indigo-700 font-semibold';
-                } else if (q.index < step.siftRevealedCount) {
-                  if (q.basisMatch) {
-                    tag = 'OK';
-                    tone = 'text-emerald-700';
-                  } else {
-                    tag = '×';
-                    tone = 'text-slate-300';
+                  let tag = '';
+                  let tone = 'text-slate-400';
+
+                  if (q.discardedInWinnow) {
+                    tag = 'DRP';
+                    tone = 'text-slate-500';
+                  } else if (q.reconcileFlipped) {
+                    tag = 'FIX';
+                    tone = 'text-emerald-700 font-semibold';
+                  } else if (sampleRevealed) {
+                    tag = q.isError ? 'ERR' : 'CHK';
+                    tone = q.isError ? 'text-rose-700 font-semibold' : 'text-indigo-700 font-semibold';
+                  } else if (q.isSample && step.phaseIndex >= 3) {
+                    tag = 'SMP';
+                    tone = 'text-indigo-600 font-medium';
+                  } else if (q.index < step.siftRevealedCount) {
+                    if (q.basisMatch) {
+                      tag = 'OK';
+                      tone = 'text-emerald-700 font-medium';
+                    } else {
+                      tag = '×';
+                      tone = 'text-slate-300';
+                    }
+                  } else if (q.eveDisturbed && step.phaseIndex >= 1 && revealSecrets) {
+                    tag = 'EVE';
+                    tone = 'text-amber-700 font-semibold';
                   }
-                } else if (q.eveDisturbed && step.phaseIndex >= 1 && revealSecrets) {
-                  tag = 'EVE';
-                  tone = 'text-amber-700 font-semibold';
-                }
 
-                return (
-                  <div key={`t-${q.index}`} className={`text-[9px] h-3 leading-3 ${tone}`}>
-                    {tag}
-                  </div>
-                );
-              })}
+                  return (
+                    <div key={`t-${q.index}`} className={`w-11 shrink-0 text-xs h-5 leading-5 ${tone}`}>
+                      {tag}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </section>
@@ -373,7 +489,7 @@ export function BB84Stage({
                           : 'bg-white border-emerald-200 text-slate-800'
                       }`}
                     >
-                      <span className="text-[10px] text-slate-400">q{qi}:</span>{' '}
+                      <span className="text-xs text-slate-400">q{qi}:</span>{' '}
                       <span className="font-semibold">
                         {revealSecrets ? q.bobBit : '•'}
                       </span>{' '}
@@ -394,13 +510,16 @@ export function BB84Stage({
                   Publicly Revealed Sample ({step.sampleIndices.length} bits)
                 </h4>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {step.sampleIndices.map((qi) => {
+                  {step.sampleIndices.map((qi, si) => {
                     const q = step.qubits[qi];
-                    const showOutcome = step.qberEstimate !== null;
+                    const showOutcome = si < step.sampleTotal;
+                    const isCurrentSample = step.activeQubitIndex === qi;
                     return (
                       <div
                         key={qi}
                         className={`rounded-lg border p-2.5 text-center font-mono ${
+                          isCurrentSample ? 'ring-2 ring-sky-500 ' : ''
+                        }${
                           !showOutcome
                             ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
                             : q.isError
@@ -408,12 +527,12 @@ export function BB84Stage({
                               : 'bg-emerald-50 border-emerald-300 text-emerald-900'
                         }`}
                       >
-                        <div className="text-[10px] text-slate-500">q{qi}</div>
+                        <div className="text-xs text-slate-500">q{qi}</div>
                         <div className="text-xs font-semibold mt-1">
-                          A:{q.aliceBit} · B:{q.bobBit}
+                          {showOutcome ? `A:${q.aliceBit} · B:${q.bobBit}` : 'A:· · B:·'}
                         </div>
-                        <div className="text-[10px] mt-1 font-semibold">
-                          {!showOutcome ? 'SAMPLE' : q.isError ? 'MISMATCH' : 'MATCH'}
+                        <div className="text-xs mt-1 font-semibold">
+                          {!showOutcome ? 'PENDING' : q.isError ? 'MISMATCH' : 'MATCH'}
                         </div>
                       </div>
                     );
@@ -474,7 +593,7 @@ export function BB84Stage({
                       />
                     )}
                   </div>
-                  <div className="flex justify-between text-[10px] font-mono text-slate-500">
+                  <div className="flex justify-between text-xs font-mono text-slate-500">
                     <span>0%</span>
                     <span className="text-slate-900 font-semibold">11% Shor-Preskill</span>
                     <span>25% (Full Eve)</span>
@@ -550,7 +669,7 @@ export function BB84Stage({
                                     : 'bg-white border-slate-200'
                           }`}
                         >
-                          <div className="flex justify-between text-[11px] font-mono mb-2">
+                          <div className="flex justify-between text-xs font-mono mb-2">
                             <span className="font-semibold text-slate-800">Block {blk.index + 1}</span>
                             <span className="font-semibold">
                               P_A={blk.pA ?? '·'} · P_B={blk.pB ?? '·'}
@@ -577,7 +696,7 @@ export function BB84Stage({
                                         : 'bg-white border-slate-200 text-slate-800'
                                   }`}
                                 >
-                                  <div className="text-[8px] text-slate-400 leading-none">
+                                  <div className="text-xs text-slate-400 leading-none">
                                     q{detail.rawIndices[li]}
                                   </div>
                                   <div>{revealSecrets ? detail.workingBitsBob[li] : '•'}</div>
@@ -595,9 +714,10 @@ export function BB84Stage({
                   <div className="flex flex-wrap gap-1.5">
                     {step.reconcileDetail.workingBitsBob.map((bit, li) => {
                       const detail = step.reconcileDetail as Extract<typeof step.reconcileDetail, { mode: 'winnow' }>;
-                      const isInBlock = detail.blockIndices.includes(li);
+                      const blockPos = detail.blockIndices.indexOf(li);
+                      const isInBlock = blockPos >= 0;
                       const isDropped = detail.discardedLocalIndices.includes(li);
-                      const isFlipped = detail.flippedLocalPos === li + 1;
+                      const isFlipped = blockPos >= 0 && detail.flippedLocalPos === blockPos + 1;
 
                       return (
                         <div
@@ -612,8 +732,8 @@ export function BB84Stage({
                                   : 'bg-slate-50 border-slate-200 text-slate-600'
                           }`}
                         >
-                          <div className="text-[9px] text-slate-400">
-                            {isInBlock ? `#${li + 1}` : `ext`}
+                          <div className="text-xs text-slate-400">
+                            {isInBlock ? `#${blockPos + 1}` : `q${detail.rawIndices[li]}`}
                           </div>
                           <div className="text-xs font-semibold">
                             {revealSecrets ? bit : '•'}
@@ -637,45 +757,202 @@ export function BB84Stage({
             </div>
           )}
 
-          {/* Phase 6: Verification Tag */}
-          {step.phase === 'verify' && step.verifyState && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 flex flex-wrap items-center justify-between gap-4 animate-step-in">
-              <div>
-                <h4 className="text-sm font-semibold text-slate-900">
-                  Polynomial Parity Verification Tag
-                </h4>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Comparing checksum tag over reconciled keys before hashing.
-                </p>
-              </div>
-              <div className="flex items-center gap-3 font-mono text-sm">
-                <div className="px-3 py-2 bg-white border border-slate-200 rounded-lg">
-                  Tag<sub>A</sub> = <strong>{step.verifyState.aliceTag}</strong>
+          {/* Phase 6: Detailed Error Verification Walkthrough */}
+          {step.phase === 'verify' && step.verifyState && (() => {
+            const v = step.verifyState;
+            const isCompare = v.stage === 'compare';
+            const isMask = v.stage === 'mask';
+            return (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-4 animate-step-in">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-semibold text-slate-900">
+                      Error Verification · Universal-2 Hash Tag Checksum
+                    </h4>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {isMask
+                        ? 'Step 1 of 3: Share a public random binary mask m (0 key bits revealed).'
+                        : isCompare
+                          ? 'Step 3 of 3: Compare only the finished 1-bit tags publicly.'
+                          : `Step 2 of 3: Multiply each key bit by m[i] and XOR locally (${(v.activeIndex ?? 0) + 1} / ${v.hashMask.length}).`}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
+                    <span
+                      className={`px-2.5 py-1 rounded-md border ${
+                        isCompare && !v.match
+                          ? 'bg-rose-50 border-rose-300 text-rose-800 font-semibold'
+                          : 'bg-white border-slate-200 text-slate-800'
+                      }`}
+                    >
+                      {isCompare ? 'Tag' : 'Run'}<sub>A</sub> = <strong>{v.runningTagAlice}</strong>
+                    </span>
+                    <span className="text-slate-400">
+                      {isCompare ? (v.match ? '=' : '≠') : 'vs'}
+                    </span>
+                    <span
+                      className={`px-2.5 py-1 rounded-md border ${
+                        isCompare && !v.match
+                          ? 'bg-rose-50 border-rose-300 text-rose-800 font-semibold'
+                          : 'bg-white border-slate-200 text-slate-800'
+                      }`}
+                    >
+                      {isCompare ? 'Tag' : 'Run'}<sub>B</sub> = <strong>{v.runningTagBob}</strong>
+                    </span>
+                    {isCompare && (
+                      <span
+                        className={`inline-flex items-center gap-1 font-semibold ml-1 ${
+                          v.match ? 'text-emerald-700' : 'text-rose-700'
+                        }`}
+                      >
+                        {v.match ? (
+                          <>
+                            <Check className="w-4 h-4" aria-hidden="true" />
+                            VERIFIED
+                          </>
+                        ) : (
+                          <>
+                            <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+                            MISMATCH
+                          </>
+                        )}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <span className="text-slate-400">{step.verifyState.match ? '=' : '≠'}</span>
-                <div className="px-3 py-2 bg-white border border-slate-200 rounded-lg">
-                  Tag<sub>B</sub> = <strong>{step.verifyState.bobTag}</strong>
+
+                {/* Aligned bit-by-bit hash computation strip */}
+                <div className="overflow-x-auto subtle-scroll pb-1">
+                  <div className="inline-flex flex-col gap-1.5 min-w-full font-mono text-center text-xs">
+                    {/* Qubit labels */}
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-[74px] shrink-0 sticky left-0 bg-slate-50 text-left font-sans font-medium text-slate-500 pr-2">
+                        Bit
+                      </div>
+                      {v.rawIndices.map((qi, i) => (
+                        <div
+                          key={`vq-${i}`}
+                          className={`w-10 shrink-0 py-0.5 rounded tabular-nums ${
+                            v.activeIndex === i
+                              ? 'bg-sky-700 text-white font-semibold'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          q{qi}
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Alice key bits */}
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-[74px] shrink-0 sticky left-0 bg-slate-50 text-left font-sans font-semibold text-slate-800 pr-2">
+                        Alice k<sub>A</sub>
+                      </div>
+                      {v.inputBitsAlice.map((b, i) => (
+                        <div
+                          key={`va-${i}`}
+                          className={`w-10 shrink-0 py-1 rounded border tabular-nums ${
+                            v.activeIndex === i
+                              ? 'bg-sky-50 border-sky-500 text-sky-900 font-semibold'
+                              : v.hashMask[i] === 1
+                                ? 'bg-white border-slate-200 text-slate-900'
+                                : 'bg-slate-100/70 border-slate-200/70 text-slate-400'
+                          }`}
+                        >
+                          {revealSecrets ? b : '•'}
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Bob key bits */}
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-[74px] shrink-0 sticky left-0 bg-slate-50 text-left font-sans font-semibold text-slate-800 pr-2">
+                        Bob k<sub>B</sub>
+                      </div>
+                      {v.inputBitsBob.map((b, i) => {
+                        const diff = b !== v.inputBitsAlice[i];
+                        return (
+                          <div
+                            key={`vb-${i}`}
+                            className={`w-10 shrink-0 py-1 rounded border tabular-nums ${
+                              revealSecrets && diff
+                                ? 'bg-rose-50 border-rose-400 text-rose-800 font-semibold'
+                                : v.activeIndex === i
+                                  ? 'bg-sky-50 border-sky-500 text-sky-900 font-semibold'
+                                  : v.hashMask[i] === 1
+                                    ? 'bg-white border-slate-200 text-slate-900'
+                                    : 'bg-slate-100/70 border-slate-200/70 text-slate-400'
+                            }`}
+                          >
+                            {revealSecrets ? b : '•'}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Public hash mask m */}
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-[74px] shrink-0 sticky left-0 bg-slate-50 text-left font-sans font-medium text-sky-800 pr-2">
+                        Mask m
+                      </div>
+                      {v.hashMask.map((m, i) => (
+                        <div
+                          key={`vm-${i}`}
+                          className={`w-10 shrink-0 py-1 rounded border tabular-nums ${
+                            v.activeIndex === i
+                              ? 'bg-sky-700 border-sky-700 text-white font-semibold'
+                              : m === 1
+                                ? 'bg-sky-50 border-sky-200 text-sky-800 font-semibold'
+                                : 'bg-white border-slate-200 text-slate-400'
+                          }`}
+                        >
+                          {m}
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Contribution k_A · m */}
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-[74px] shrink-0 sticky left-0 bg-slate-50 text-left font-sans font-medium text-slate-600 pr-2">
+                        Term
+                      </div>
+                      {v.inputBitsAlice.map((b, i) => {
+                        const processed = isCompare || (v.activeIndex !== null && i <= v.activeIndex);
+                        const term = b & v.hashMask[i];
+                        return (
+                          <div
+                            key={`vt-${i}`}
+                            className={`w-10 shrink-0 py-1 rounded border tabular-nums ${
+                              !processed
+                                ? 'bg-white/50 border-dashed border-slate-200 text-slate-300'
+                                : v.hashMask[i] === 0
+                                  ? 'bg-slate-100 border-slate-200 text-slate-400'
+                                  : v.activeIndex === i
+                                    ? 'bg-amber-100 border-amber-400 text-amber-950 font-semibold'
+                                    : 'bg-emerald-50/70 border-emerald-200 text-emerald-900 font-semibold'
+                            }`}
+                          >
+                            {!processed ? '·' : v.hashMask[i] === 0 ? '—' : revealSecrets ? term : '•'}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-                <span
-                  className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                    step.verifyState.match ? 'text-emerald-700' : 'text-rose-700'
-                  }`}
-                >
-                  {step.verifyState.match ? (
-                    <>
-                      <Check className="w-4 h-4" aria-hidden="true" />
-                      VERIFIED
-                    </>
-                  ) : (
-                    <>
-                      <AlertTriangle className="w-4 h-4" aria-hidden="true" />
-                      MISMATCH
-                    </>
-                  )}
-                </span>
+
+                {/* Why this matters + real-world tag strength note */}
+                <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <strong className="text-slate-800">Why verify?</strong> Parity checks in Cascade/Winnow can miss an even number of errors. Only the final tag leaves the device (1 bit leaked and subtracted in Phase 7).
+                  </span>
+                  <span className="font-mono text-slate-700 whitespace-nowrap">
+                    Demo collision risk: 1/2 (real QKD: 32–64 bit tags → &le; 2<sup>-32</sup>)
+                  </span>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Phase 7: Toeplitz Privacy Amplification Matrix */}
           {(step.phase === 'amplify' || (step.phase === 'complete' && !step.aborted)) &&
@@ -698,7 +975,7 @@ export function BB84Stage({
                   <div className="inline-flex items-center gap-4 min-w-max">
                     {/* Toeplitz Matrix T */}
                     <div>
-                      <div className="text-[10px] font-mono text-slate-500 text-center mb-1">
+                      <div className="text-xs font-mono text-slate-500 text-center mb-1">
                         Toeplitz Matrix T
                       </div>
                       <div className="bg-white border border-slate-200 rounded-lg p-2 space-y-1">
@@ -714,7 +991,7 @@ export function BB84Stage({
                               {row.map((val, c) => (
                                 <span
                                   key={c}
-                                  className={`w-5 h-5 flex items-center justify-center rounded text-[11px] font-mono tabular-nums ${
+                                  className={`w-5 h-5 flex items-center justify-center rounded text-xs font-mono tabular-nums ${
                                     active && val === 1
                                       ? 'bg-sky-700 text-white font-semibold'
                                       : val === 1
@@ -735,7 +1012,7 @@ export function BB84Stage({
 
                     {/* Input vector K_rec */}
                     <div>
-                      <div className="text-[10px] font-mono text-slate-500 text-center mb-1">
+                      <div className="text-xs font-mono text-slate-500 text-center mb-1">
                         K<sub>rec</sub> ({step.amplifyState.inputLength})
                       </div>
                       <div className="bg-white border border-slate-200 rounded-lg p-2 flex flex-wrap max-w-[140px] gap-1">
@@ -746,7 +1023,7 @@ export function BB84Stage({
                           return (
                             <span
                               key={c}
-                              className={`w-5 h-5 flex items-center justify-center rounded text-[11px] font-mono tabular-nums ${
+                              className={`w-5 h-5 flex items-center justify-center rounded text-xs font-mono tabular-nums ${
                                 used
                                   ? 'bg-sky-100 text-sky-900 font-semibold border border-sky-300'
                                   : 'bg-slate-50 text-slate-600'
@@ -763,7 +1040,7 @@ export function BB84Stage({
 
                     {/* Output secret key vector */}
                     <div>
-                      <div className="text-[10px] font-mono text-emerald-700 font-semibold text-center mb-1">
+                      <div className="text-xs font-mono text-emerald-700 font-semibold text-center mb-1">
                         Secret Key ({step.amplifyState.outputLength})
                       </div>
                       <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-2 space-y-1">
@@ -778,7 +1055,7 @@ export function BB84Stage({
                                   : 'text-emerald-300'
                             }`}
                           >
-                            <span className="text-[10px] opacity-75">s{r}</span>
+                            <span className="text-xs opacity-75">s{r}</span>
                             <span>{val === null ? '·' : revealSecrets ? val : '•'}</span>
                           </div>
                         ))}
@@ -827,19 +1104,19 @@ export function BB84Stage({
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs tabular-nums">
                     <div className="bg-white rounded-lg border border-emerald-200/80 p-2.5">
-                      <div className="text-[10px] text-slate-500">1. Raw Photons</div>
+                      <div className="text-xs text-slate-500">1. Raw Photons</div>
                       <div className="text-base font-bold text-slate-900">{step.qubits.length}</div>
                     </div>
                     <div className="bg-white rounded-lg border border-emerald-200/80 p-2.5">
-                      <div className="text-[10px] text-slate-500">2. After Sifting</div>
+                      <div className="text-xs text-slate-500">2. After Sifting</div>
                       <div className="text-base font-bold text-slate-900">{step.siftedIndices.length}</div>
                     </div>
                     <div className="bg-white rounded-lg border border-emerald-200/80 p-2.5">
-                      <div className="text-[10px] text-slate-500">3. After Sample</div>
+                      <div className="text-xs text-slate-500">3. After Sample</div>
                       <div className="text-base font-bold text-slate-900">{step.reconcileIndices.length}</div>
                     </div>
                     <div className="bg-emerald-700 text-white rounded-lg p-2.5">
-                      <div className="text-[10px] text-emerald-100">4. Secret Key</div>
+                      <div className="text-xs text-emerald-100">4. Secret Key</div>
                       <div className="text-base font-bold">{step.finalKeyAlice.length} bits</div>
                     </div>
                   </div>

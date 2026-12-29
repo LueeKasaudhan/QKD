@@ -68,11 +68,19 @@ export interface BB84ReconcileWinnowState {
 export type BB84ReconcileDetail = BB84ReconcileCascadeState | BB84ReconcileWinnowState;
 
 export interface BB84VerifyState {
+  stage: 'mask' | 'compute' | 'compare';
   hashMask: number[];
+  inputBitsAlice: number[];
+  inputBitsBob: number[];
+  rawIndices: number[];
+  activeIndex: number | null;
+  runningTagAlice: number;
+  runningTagBob: number;
   aliceTag: number;
   bobTag: number;
   match: boolean;
   leakedBits: number;
+  failureProbability: string;
 }
 
 export interface BB84AmplifyState {
@@ -353,7 +361,10 @@ export function runBB84Protocol(params: {
 
   // Ensure Eve-attack preset clearly shows QBER > 11% for reliable demonstration
   const siftedAll = qubits.filter((q) => q.basisMatch).map((q) => q.index);
-  const sampleCount = Math.min(4, Math.max(2, Math.floor(siftedAll.length * 0.28)));
+  const sampleCount =
+    siftedAll.length <= 2
+      ? Math.min(1, siftedAll.length)
+      : Math.min(Math.max(2, Math.round(siftedAll.length * 0.25)), Math.max(2, siftedAll.length - 4));
   const sampleIndices = siftedAll.filter((_, idx) => idx % 3 === 0).slice(0, sampleCount);
   const sampleSet = new Set(sampleIndices);
   for (const idx of sampleIndices) {
@@ -417,30 +428,14 @@ export function runBB84Protocol(params: {
     binaryEntropy: 0,
   });
 
-  // Select up to 5 showcase qubits illustrating all key physical outcomes
-  const matchClean = qubits.find((q) => q.basisMatch && !q.isError && !q.eveIntercepted);
-  const mismatchQ = qubits.find((q) => !q.basisMatch && !q.eveIntercepted);
-  const eveDisturbedQ = qubits.find((q) => q.eveDisturbed && q.basisMatch);
-  const noiseQ = qubits.find((q) => q.channelNoiseFlip && q.basisMatch);
-  const showcaseSet = new Set<number>();
-  if (matchClean) showcaseSet.add(matchClean.index);
-  if (mismatchQ) showcaseSet.add(mismatchQ.index);
-  if (eveDisturbedQ) showcaseSet.add(eveDisturbedQ.index);
-  if (noiseQ) showcaseSet.add(noiseQ.index);
-  for (const q of qubits) {
-    if (showcaseSet.size >= 4) break;
-    showcaseSet.add(q.index);
-  }
-  const showcase = Array.from(showcaseSet).sort((a, b) => a - b);
-
-  // --- PHASE 2: TRANSMIT ---
-  for (const qi of showcase) {
+  // --- PHASE 2: TRANSMIT (iterate through EVERY qubit q0..q{N-1}) ---
+  for (let qi = 0; qi < N; qi++) {
     const q = qubits[qi];
     // Step A: Traveling Alice -> Eve / Bob
     push({
       phase: 'transmit',
       phaseIndex: 1,
-      title: `Transmit Photon q${qi} · ${polarizationSymbol(q.aliceBit, q.aliceBasis)} (${q.aliceBasis} basis)`,
+      title: `Transmit q${qi} (${qi + 1}/${N}) · ${polarizationSymbol(q.aliceBit, q.aliceBasis)} (${q.aliceBasis} basis)`,
       subtitle: q.eveIntercepted
         ? `Alice sends bit ${q.aliceBit} → Eve intercepts in ${q.eveBasis} basis`
         : q.channelNoiseFlip
@@ -545,30 +540,38 @@ export function runBB84Protocol(params: {
     binaryEntropy: 0,
   });
 
-  // --- PHASE 3: BASIS SIFTING ---
-  push({
-    phase: 'sift',
-    phaseIndex: 2,
-    title: 'Phase 3 · Announce Bases Publicly (Never Bits)',
-    subtitle: `Compare Alice’s and Bob’s bases (+ vs ×) over the authenticated channel`,
-    explanation:
-      'Over a public authenticated channel, Bob announces which basis (+ or ×) he used for each photon — NEVER the bit value he measured. Alice replies stating which indices matched her preparation basis.',
-    formula: 'Keep index i  ⟺  basis_A[i] == basis_B[i]',
-    formulaResult: 'Evaluating first half of qubits...',
-    activeQubitIndex: null,
-    showEveActive: false,
-    siftRevealedCount: Math.ceil(N / 2),
-    siftedIndices: siftedAll.filter((i) => i < Math.ceil(N / 2)),
-    sampleIndices: [],
-    reconcileIndices: [],
-    sampleErrors: 0,
-    sampleTotal: 0,
-    qberEstimate: null,
-    aborted: false,
-    finalKeyAlice: [],
-    finalKeyBob: [],
-    binaryEntropy: 0,
-  });
+  // --- PHASE 3: BASIS SIFTING (iterate through EVERY qubit q0..q{N-1}) ---
+  const runningSifted: number[] = [];
+  for (let qi = 0; qi < N; qi++) {
+    const q = qubits[qi];
+    if (q.basisMatch) {
+      runningSifted.push(qi);
+    }
+    push({
+      phase: 'sift',
+      phaseIndex: 2,
+      title: `Sift q${qi} (${qi + 1}/${N}) · ${q.basisMatch ? 'KEEP (bases match)' : 'DROP (mismatch)'}`,
+      subtitle: `Alice basis ${q.aliceBasis} vs Bob basis ${q.bobBasis} — bit values kept secret`,
+      explanation: q.basisMatch
+        ? `Bob announces he used basis ${q.bobBasis} for q${qi} (never his measured bit). Alice confirms she also used ${q.aliceBasis}, so both keep q${qi} in their sifted key.`
+        : `Bob announces basis ${q.bobBasis} for q${qi}, which disagrees with Alice’s ${q.aliceBasis}. Both immediately discard q${qi} without revealing either bit.`,
+      formula: `q${qi}: basis_A (${q.aliceBasis}) ${q.basisMatch ? '==' : '≠'} basis_B (${q.bobBasis})  →  ${q.basisMatch ? 'KEEP' : 'DROP'}`,
+      formulaResult: `${runningSifted.length} kept so far out of ${qi + 1} checked`,
+      activeQubitIndex: qi,
+      showEveActive: false,
+      siftRevealedCount: qi + 1,
+      siftedIndices: [...runningSifted],
+      sampleIndices: [],
+      reconcileIndices: [],
+      sampleErrors: 0,
+      sampleTotal: 0,
+      qberEstimate: null,
+      aborted: false,
+      finalKeyAlice: [],
+      finalKeyBob: [],
+      binaryEntropy: 0,
+    });
+  }
 
   push({
     phase: 'sift',
@@ -594,14 +597,14 @@ export function runBB84Protocol(params: {
     binaryEntropy: 0,
   });
 
-  // --- PHASE 4: PARAMETER ESTIMATION (QBER) ---
+  // --- PHASE 4: PARAMETER ESTIMATION (QBER, one sample bit at a time) ---
   push({
     phase: 'estimate',
     phaseIndex: 3,
-    title: 'Phase 4 · Sample Bits for Parameter Estimation',
-    subtitle: `Publicly reveal ${sampleIndices.length} random sifted bits to measure QBER`,
+    title: 'Phase 4 · Select Sample Bits for QBER Check',
+    subtitle: `Publicly choose ${sampleIndices.length} sifted positions to compare bit-by-bit`,
     explanation:
-      `Alice and Bob randomly select ${sampleIndices.length} indices from their ${siftedAll.length}-bit sifted key and compare those exact bit values publicly. Because these bits are now exposed, they will be discarded immediately afterward.`,
+      `Alice and Bob select ${sampleIndices.length} indices from their ${siftedAll.length}-bit sifted key to compare publicly one by one. Because these exact bits will be exposed on the public channel, they are discarded immediately afterward.`,
     formula: `Sample S = {${sampleIndices.map((i) => `q${i}`).join(', ')}}  (|S| = ${sampleIndices.length})`,
     formulaResult: `Remaining private pool = ${reconcileIndices.length} bits`,
     activeQubitIndex: null,
@@ -611,13 +614,48 @@ export function runBB84Protocol(params: {
     sampleIndices: [...sampleIndices],
     reconcileIndices: [...reconcileIndices],
     sampleErrors: 0,
-    sampleTotal: sampleIndices.length,
+    sampleTotal: 0,
     qberEstimate: null,
     aborted: false,
     finalKeyAlice: [],
     finalKeyBob: [],
     binaryEntropy: 0,
   });
+
+  let runningSampleErrors = 0;
+  for (let si = 0; si < sampleIndices.length; si++) {
+    const qi = sampleIndices[si];
+    const q = qubits[qi];
+    const isErr = q.aliceBit !== q.bobBit;
+    if (isErr) runningSampleErrors += 1;
+    const checked = si + 1;
+    const runningQber = runningSampleErrors / checked;
+
+    push({
+      phase: 'estimate',
+      phaseIndex: 3,
+      title: `Compare Sample q${qi} (${checked}/${sampleIndices.length}) · ${isErr ? 'ERROR' : 'MATCH'}`,
+      subtitle: `Alice reveals ${q.aliceBit} · Bob reveals ${q.bobBit} (publicly discarded)`,
+      explanation: isErr
+        ? `Alice and Bob publicly reveal q${qi}: Alice sent ${q.aliceBit}, Bob measured ${q.bobBit} — a mismatch! ${q.eveDisturbed ? 'Eve’s wrong-basis measurement caused this disturbance.' : 'Channel noise flipped this photon.'} Running QBER updates to ${(runningQber * 100).toFixed(1)}%.`
+        : `Alice and Bob publicly reveal q${qi}: both hold bit ${q.aliceBit}. This confirms q${qi} was undisturbed, and it is now discarded because Eve saw its value.`,
+      formula: `q${qi}: A=${q.aliceBit}, B=${q.bobBit}  →  QBER = ${runningSampleErrors}/${checked} = ${(runningQber * 100).toFixed(1)}%`,
+      formulaResult: isErr ? 'Mismatch recorded · bit discarded' : 'Match recorded · bit discarded',
+      activeQubitIndex: qi,
+      showEveActive: q.eveDisturbed,
+      siftRevealedCount: N,
+      siftedIndices: [...siftedAll],
+      sampleIndices: [...sampleIndices],
+      reconcileIndices: [...reconcileIndices],
+      sampleErrors: runningSampleErrors,
+      sampleTotal: checked,
+      qberEstimate: runningQber,
+      aborted: false,
+      finalKeyAlice: [],
+      finalKeyBob: [],
+      binaryEntropy: binaryEntropy(runningQber),
+    });
+  }
 
   const sampleErrors = sampleIndices.filter((i) => qubits[i].aliceBit !== qubits[i].bobBit).length;
   const qberEst = sampleIndices.length > 0 ? sampleErrors / sampleIndices.length : 0;
@@ -686,16 +724,20 @@ export function runBB84Protocol(params: {
   let leakECForPrivacy = 0; // leaked bits NOT already removed by discarding
   let finalRecA: number[] = [...workA];
   let finalRecB: number[] = [...workB];
+  let finalRecIndices: number[] = [...reconcileIndices];
 
   if (reconcileMethod === 'cascade') {
     const m = workA.length;
     const mid = Math.ceil(m / 2);
-    const blocks: BB84ReconcileCascadeState['blocks'] = [
-      { index: 0, start: 0, end: mid - 1, pA: null, pB: null, status: 'pending' },
-      ...(mid < m
-        ? [{ index: 1, start: mid, end: m - 1, pA: null, pB: null, status: 'pending' as const }]
-        : []),
-    ];
+    const blocks: BB84ReconcileCascadeState['blocks'] =
+      m === 0
+        ? []
+        : [
+            { index: 0, start: 0, end: mid - 1, pA: null, pB: null, status: 'pending' },
+            ...(mid < m
+              ? [{ index: 1, start: mid, end: m - 1, pA: null, pB: null, status: 'pending' as const }]
+              : []),
+          ];
     let localLeak = 0;
 
     for (let bi = 0; bi < blocks.length; bi++) {
@@ -849,88 +891,48 @@ export function runBB84Protocol(params: {
     finalRecA = [...workA];
     finalRecB = [...workB];
   } else {
-    // Winnow Hamming(7,4) reconciliation on the first 7 bits + parity check on any remaining bits
-    const blkLen = Math.min(7, workA.length);
-    const blockIndices = Array.from({ length: blkLen }, (_, i) => i);
-    const paddedA = [...workA.slice(0, blkLen), ...Array(Math.max(0, 7 - blkLen)).fill(0)];
-    const paddedB = [...workB.slice(0, blkLen), ...Array(Math.max(0, 7 - blkLen)).fill(0)];
+    // Winnow Hamming(7,4) reconciliation across EVERY 7-bit block in workA
+    const allDroppedLocal: number[] = [];
+    let localLeakTotal = 0;
+    const blockCount = Math.ceil(workA.length / 7);
 
-    const sA: [number, number, number] = [0, 0, 0];
-    const sB: [number, number, number] = [0, 0, 0];
-    for (let r = 0; r < 3; r++) {
-      let a = 0;
-      let b = 0;
-      for (let c = 0; c < 7; c++) {
-        if (HAMMING_H[r][c] === 1) {
-          a ^= paddedA[c];
-          b ^= paddedB[c];
+    for (let bi = 0; bi < blockCount; bi++) {
+      const start = bi * 7;
+      const blkLen = Math.min(7, workA.length - start);
+      const blockIndices = Array.from({ length: blkLen }, (_, i) => start + i);
+      const paddedA = [...workA.slice(start, start + blkLen), ...Array(Math.max(0, 7 - blkLen)).fill(0)];
+      const paddedB = [...workB.slice(start, start + blkLen), ...Array(Math.max(0, 7 - blkLen)).fill(0)];
+
+      const sA: [number, number, number] = [0, 0, 0];
+      const sB: [number, number, number] = [0, 0, 0];
+      for (let r = 0; r < 3; r++) {
+        let a = 0;
+        let b = 0;
+        for (let c = 0; c < 7; c++) {
+          if (HAMMING_H[r][c] === 1) {
+            a ^= paddedA[c];
+            b ^= paddedB[c];
+          }
         }
+        sA[r] = a;
+        sB[r] = b;
       }
-      sA[r] = a;
-      sB[r] = b;
-    }
 
-    const diff: [number, number, number] = [sA[0] ^ sB[0], sA[1] ^ sB[1], sA[2] ^ sB[2]];
-    const dec = diff[0] * 4 + diff[1] * 2 + diff[2];
-    leakedTotal += 3;
-
-    push({
-      phase: 'reconcile',
-      phaseIndex: 4,
-      title: 'Winnow · Compute Hamming(7,4) Syndromes',
-      subtitle: `S_A = [${sA.join('')}] · S_B = [${sB.join('')}] → S_d = [${diff.join('')}]₂ = ${dec}`,
-      explanation:
-        'Using the Hamming(7,4) parity-check matrix H, Alice and Bob each compress the first 7 reconciliation bits into a 3-bit syndrome. XORing their syndromes locates any single-bit error in one shot without binary searching!',
-      formula: `S_d = S_A ⊕ S_B = ${sA.join('')} ⊕ ${sB.join('')} = ${diff.join('')}₂`,
-      formulaResult: dec === 0 ? 'No single-bit error detected' : `Error located at local pos ${dec}`,
-      activeQubitIndex: null,
-      showEveActive: false,
-      siftRevealedCount: N,
-      siftedIndices: [...siftedAll],
-      sampleIndices: [...sampleIndices],
-      reconcileIndices: [...reconcileIndices],
-      sampleErrors,
-      sampleTotal: sampleIndices.length,
-      qberEstimate: qberEst,
-      aborted: false,
-      reconcileDetail: {
-        mode: 'winnow',
-        workingBitsAlice: [...workA],
-        workingBitsBob: [...workB],
-        rawIndices: [...reconcileIndices],
-        blockIndices,
-        aliceSyndrome: sA,
-        bobSyndrome: sB,
-        diffSyndrome: diff,
-        diffDecimal: dec,
-        flippedLocalPos: null,
-        discardedLocalIndices: [],
-        leakedBits: 3,
-        extraParityChecked: false,
-      },
-      finalKeyAlice: [],
-      finalKeyBob: [],
-      binaryEntropy: hQber,
-    });
-
-    if (dec >= 1 && dec <= blkLen) {
-      const localIdx = dec - 1;
-      const prev = workB[localIdx];
-      workB[localIdx] = (prev ^ 1) as 0 | 1;
-      qubits[reconcileIndices[localIdx]].bobBit = workB[localIdx] as 0 | 1;
-      qubits[reconcileIndices[localIdx]].isError =
-        qubits[reconcileIndices[localIdx]].aliceBit !== workB[localIdx];
-      qubits[reconcileIndices[localIdx]].reconcileFlipped = true;
+      const diff: [number, number, number] = [sA[0] ^ sB[0], sA[1] ^ sB[1], sA[2] ^ sB[2]];
+      const dec = diff[0] * 4 + diff[1] * 2 + diff[2];
+      localLeakTotal += 3;
+      leakedTotal += 3;
 
       push({
         phase: 'reconcile',
         phaseIndex: 4,
-        title: `Winnow Flip · Position ${dec} (q${reconcileIndices[localIdx]})`,
-        subtitle: `Bob flips bit ${prev} → ${workB[localIdx]}`,
-        explanation: `Syndrome difference ${diff.join('')}₂ points directly to 1-indexed position ${dec} (raw qubit q${reconcileIndices[localIdx]}). Bob flips that bit to synchronize with Alice.`,
-        formula: `y[${localIdx}] ← ${prev} ⊕ 1 = ${workB[localIdx]}`,
-        formulaResult: 'Single-bit error corrected',
-        activeQubitIndex: reconcileIndices[localIdx],
+        title: `Winnow Block ${bi + 1}/${blockCount} · Hamming(7,4) Syndromes`,
+        subtitle: `S_A = [${sA.join('')}] · S_B = [${sB.join('')}] → S_d = [${diff.join('')}]₂ = ${dec}`,
+        explanation:
+          `Using the Hamming(7,4) parity-check matrix H (3×7), Alice and Bob compress Block ${bi + 1} (${blkLen} bits) into a 3-bit syndrome. XORing their syndromes locates any single-bit error in one shot.`,
+        formula: `S_d = S_A ⊕ S_B = ${sA.join('')} ⊕ ${sB.join('')} = ${diff.join('')}₂`,
+        formulaResult: dec === 0 ? 'No single-bit error detected' : `Error located at block pos ${dec}`,
+        activeQubitIndex: null,
         showEveActive: false,
         siftRevealedCount: N,
         siftedIndices: [...siftedAll],
@@ -950,10 +952,103 @@ export function runBB84Protocol(params: {
           bobSyndrome: sB,
           diffSyndrome: diff,
           diffDecimal: dec,
-          flippedLocalPos: dec,
-          discardedLocalIndices: [],
-          leakedBits: 3,
+          flippedLocalPos: null,
+          discardedLocalIndices: [...allDroppedLocal],
+          leakedBits: localLeakTotal,
           extraParityChecked: false,
+        },
+        finalKeyAlice: [],
+        finalKeyBob: [],
+        binaryEntropy: hQber,
+      });
+
+      if (dec >= 1 && dec <= blkLen) {
+        const localIdx = start + dec - 1;
+        const prev = workB[localIdx];
+        workB[localIdx] = (prev ^ 1) as 0 | 1;
+        qubits[reconcileIndices[localIdx]].bobBit = workB[localIdx] as 0 | 1;
+        qubits[reconcileIndices[localIdx]].isError =
+          qubits[reconcileIndices[localIdx]].aliceBit !== workB[localIdx];
+        qubits[reconcileIndices[localIdx]].reconcileFlipped = true;
+
+        push({
+          phase: 'reconcile',
+          phaseIndex: 4,
+          title: `Winnow Flip · Block ${bi + 1} Pos ${dec} (q${reconcileIndices[localIdx]})`,
+          subtitle: `Bob flips bit ${prev} → ${workB[localIdx]}`,
+          explanation: `Syndrome difference ${diff.join('')}₂ points directly to 1-indexed position ${dec} in Block ${bi + 1} (raw qubit q${reconcileIndices[localIdx]}). Bob flips that bit to synchronize with Alice.`,
+          formula: `y[${localIdx}] ← ${prev} ⊕ 1 = ${workB[localIdx]}`,
+          formulaResult: 'Single-bit error corrected',
+          activeQubitIndex: reconcileIndices[localIdx],
+          showEveActive: false,
+          siftRevealedCount: N,
+          siftedIndices: [...siftedAll],
+          sampleIndices: [...sampleIndices],
+          reconcileIndices: [...reconcileIndices],
+          sampleErrors,
+          sampleTotal: sampleIndices.length,
+          qberEstimate: qberEst,
+          aborted: false,
+          reconcileDetail: {
+            mode: 'winnow',
+            workingBitsAlice: [...workA],
+            workingBitsBob: [...workB],
+            rawIndices: [...reconcileIndices],
+            blockIndices,
+            aliceSyndrome: sA,
+            bobSyndrome: sB,
+            diffSyndrome: diff,
+            diffDecimal: dec,
+            flippedLocalPos: dec,
+            discardedLocalIndices: [...allDroppedLocal],
+            leakedBits: localLeakTotal,
+            extraParityChecked: false,
+          },
+          finalKeyAlice: [],
+          finalKeyBob: [],
+          binaryEntropy: hQber,
+        });
+      }
+
+      // Discard 3 parity positions (1-indexed 1,2,4 => 0-indexed 0,1,3 within this block)
+      const droppedInBlock = [0, 1, 3].filter((i) => i < blkLen).map((i) => start + i);
+      for (const li of droppedInBlock) {
+        allDroppedLocal.push(li);
+        qubits[reconcileIndices[li]].discardedInWinnow = true;
+      }
+
+      push({
+        phase: 'reconcile',
+        phaseIndex: 4,
+        title: `Winnow Discard · Block ${bi + 1} Positions {${droppedInBlock.map((li) => li - start + 1).join(', ')}}`,
+        subtitle: `Remove ${droppedInBlock.length} parity positions compensating for leaked syndrome bits`,
+        explanation: `Exchanging the 3-bit Hamming syndrome revealed parity relations publicly, so Winnow discards positions {1, 2, 4} from Block ${bi + 1}. ${workA.length - allDroppedLocal.length} bits remain so far.`,
+        formula: `Drop {${droppedInBlock.map((li) => li - start + 1).join(', ')}}  ·  Keep ${workA.length - allDroppedLocal.length} / ${workA.length} bits`,
+        formulaResult: 'Syndrome leakage compensated by discarding',
+        activeQubitIndex: null,
+        showEveActive: false,
+        siftRevealedCount: N,
+        siftedIndices: [...siftedAll],
+        sampleIndices: [...sampleIndices],
+        reconcileIndices: [...reconcileIndices],
+        sampleErrors,
+        sampleTotal: sampleIndices.length,
+        qberEstimate: qberEst,
+        aborted: false,
+        reconcileDetail: {
+          mode: 'winnow',
+          workingBitsAlice: [...workA],
+          workingBitsBob: [...workB],
+          rawIndices: [...reconcileIndices],
+          blockIndices,
+          aliceSyndrome: sA,
+          bobSyndrome: sB,
+          diffSyndrome: diff,
+          diffDecimal: dec,
+          flippedLocalPos: dec >= 1 && dec <= blkLen ? dec : null,
+          discardedLocalIndices: [...allDroppedLocal],
+          leakedBits: localLeakTotal,
+          extraParityChecked: true,
         },
         finalKeyAlice: [],
         finalKeyBob: [],
@@ -961,75 +1056,31 @@ export function runBB84Protocol(params: {
       });
     }
 
-    // Discard 3 parity positions (1-indexed 1,2,4 => 0-indexed 0,1,3)
-    const droppedLocal = [0, 1, 3].filter((i) => i < blkLen);
-    for (const li of droppedLocal) {
-      qubits[reconcileIndices[li]].discardedInWinnow = true;
-    }
-
-    push({
-      phase: 'reconcile',
-      phaseIndex: 4,
-      title: 'Winnow Privacy Discard · Drop Positions {1, 2, 4}',
-      subtitle: `Remove 3 parity positions compensating for the 3 leaked syndrome bits`,
-      explanation: `Because exchanging the 3-bit Hamming syndrome revealed 3 parity relations publicly, Winnow discards positions 1, 2, and 4 from the block. The surviving ${workA.length - droppedLocal.length} bits proceed to verification and Toeplitz hashing.`,
-      formula: `Drop {1, 2, 4}  ·  Keep ${workA.length - droppedLocal.length} / ${workA.length} bits`,
-      formulaResult: 'Syndrome leakage compensated by discarding',
-      activeQubitIndex: null,
-      showEveActive: false,
-      siftRevealedCount: N,
-      siftedIndices: [...siftedAll],
-      sampleIndices: [...sampleIndices],
-      reconcileIndices: [...reconcileIndices],
-      sampleErrors,
-      sampleTotal: sampleIndices.length,
-      qberEstimate: qberEst,
-      aborted: false,
-      reconcileDetail: {
-        mode: 'winnow',
-        workingBitsAlice: [...workA],
-        workingBitsBob: [...workB],
-        rawIndices: [...reconcileIndices],
-        blockIndices,
-        aliceSyndrome: sA,
-        bobSyndrome: sB,
-        diffSyndrome: diff,
-        diffDecimal: dec,
-        flippedLocalPos: dec >= 1 && dec <= blkLen ? dec : null,
-        discardedLocalIndices: droppedLocal,
-        leakedBits: 3,
-        extraParityChecked: true,
-      },
-      finalKeyAlice: [],
-      finalKeyBob: [],
-      binaryEntropy: hQber,
-    });
-
-    // After dropping the 3 parity positions, residual EC leakage for the remaining bits is 0
+    // After dropping the parity positions in every block, residual EC leakage is 0
     leakECForPrivacy = 0;
-    finalRecA = workA.filter((_, i) => !droppedLocal.includes(i));
-    finalRecB = workB.filter((_, i) => !droppedLocal.includes(i));
+    finalRecA = workA.filter((_, i) => !allDroppedLocal.includes(i));
+    finalRecB = workB.filter((_, i) => !allDroppedLocal.includes(i));
+    finalRecIndices = reconcileIndices.filter((_, i) => !allDroppedLocal.includes(i));
   }
 
-  // --- PHASE 6: ERROR VERIFICATION ---
+  // --- PHASE 6: ERROR VERIFICATION (step-by-step universal-2 hash tag) ---
   const hashMask = finalRecA.map((_, i) => (i % 2 === 0 ? 1 : 0));
   const tagA = finalRecA.reduce((acc, bit, i) => acc ^ (bit & hashMask[i]), 0);
   const tagB = finalRecB.reduce((acc, bit, i) => acc ^ (bit & hashMask[i]), 0);
   const tagMatch = tagA === tagB;
   const leakVer = 1;
-  leakedTotal += leakVer;
+  const failureProbability = '2⁻¹ = 50% (1-bit demo tag; real QKD uses 32–64 bits → ≤ 2⁻³²)';
 
+  // Step 6.1: Agree on public random hash mask (0 key bits leaked)
   push({
     phase: 'verify',
     phaseIndex: 5,
-    title: tagMatch
-      ? 'Phase 6 · Error Verification Passed'
-      : 'Phase 6 · Verification Tag Mismatch',
-    subtitle: `Hash tag: Alice=${tagA} · Bob=${tagB} (1 verification bit leaked)`,
+    title: 'Phase 6 · Share Random Verification Mask',
+    subtitle: `Publicly agree on binary mask m (${hashMask.length} bits) — 0 key bits revealed`,
     explanation:
-      'Before running privacy amplification, Alice and Bob compute a short universal hash checksum over their reconciled keys. Matching tags confirm high confidence that both keys are now bit-for-bit identical.',
-    formula: `tag = ⊕(even-indexed bits)  →  A=${tagA}, B=${tagB}`,
-    formulaResult: tagMatch ? 'Keys verified identical' : 'Residual error detected',
+      'Even after Cascade or Winnow finishes, an even number of hidden bit flips could slip past a parity check. To verify that Alice’s and Bob’s keys are truly identical without exposing the keys themselves, Alice picks a random binary mask m and shares it publicly. Neither party sends any key bit yet.',
+    formula: `m = [${hashMask.join('')}]   ·   tag = ⊕ (k[i] · m[i]) mod 2`,
+    formulaResult: 'Mask shared publicly · 0 key bits leaked',
     activeQubitIndex: null,
     showEveActive: false,
     siftRevealedCount: N,
@@ -1041,11 +1092,126 @@ export function runBB84Protocol(params: {
     qberEstimate: qberEst,
     aborted: false,
     verifyState: {
+      stage: 'mask',
       hashMask,
+      inputBitsAlice: [...finalRecA],
+      inputBitsBob: [...finalRecB],
+      rawIndices: [...finalRecIndices],
+      activeIndex: null,
+      runningTagAlice: 0,
+      runningTagBob: 0,
+      aliceTag: tagA,
+      bobTag: tagB,
+      match: tagMatch,
+      leakedBits: 0,
+      failureProbability,
+    },
+    finalKeyAlice: [],
+    finalKeyBob: [],
+    binaryEntropy: hQber,
+  });
+
+  // Steps 6.2..6.(m+1): Compute running XOR tag locally bit-by-bit (0 public messages)
+  let runA = 0;
+  let runB = 0;
+  for (let i = 0; i < finalRecA.length; i++) {
+    const bitA = finalRecA[i];
+    const bitB = finalRecB[i];
+    const mBit = hashMask[i];
+    const prodA = bitA & mBit;
+    const prodB = bitB & mBit;
+    const prevA = runA;
+    const prevB = runB;
+    runA ^= prodA;
+    runB ^= prodB;
+    const qi = finalRecIndices[i];
+
+    push({
+      phase: 'verify',
+      phaseIndex: 5,
+      title: `Hash Bit ${i + 1}/${finalRecA.length} · q${qi} (mask m[${i}] = ${mBit})`,
+      subtitle:
+        mBit === 1
+          ? `Included in tag: XOR local bit into running checksum`
+          : `Skipped (m[${i}] = 0): running checksum unchanged`,
+      explanation:
+        mBit === 1
+          ? `Because mask bit m[${i}] is 1, Alice computes ${prevA} ⊕ ${bitA} = ${runA} and Bob computes ${prevB} ⊕ ${bitB} = ${runB} privately inside their own memory. Nothing is sent over the public channel during this loop.`
+          : `Because mask bit m[${i}] is 0, q${qi} is multiplied by 0 and ignored. Both running checksums stay at Alice=${runA}, Bob=${runB}.`,
+      formula: `acc_A = ${prevA} ⊕ (${bitA}·${mBit}) = ${runA}   ·   acc_B = ${prevB} ⊕ (${bitB}·${mBit}) = ${runB}`,
+      formulaResult: 'Computed locally · 0 bits sent publicly',
+      activeQubitIndex: qi,
+      showEveActive: false,
+      siftRevealedCount: N,
+      siftedIndices: [...siftedAll],
+      sampleIndices: [...sampleIndices],
+      reconcileIndices: [...reconcileIndices],
+      sampleErrors,
+      sampleTotal: sampleIndices.length,
+      qberEstimate: qberEst,
+      aborted: false,
+      verifyState: {
+        stage: 'compute',
+        hashMask,
+        inputBitsAlice: [...finalRecA],
+        inputBitsBob: [...finalRecB],
+        rawIndices: [...finalRecIndices],
+        activeIndex: i,
+        runningTagAlice: runA,
+        runningTagBob: runB,
+        aliceTag: tagA,
+        bobTag: tagB,
+        match: tagMatch,
+        leakedBits: 0,
+        failureProbability,
+      },
+      finalKeyAlice: [],
+      finalKeyBob: [],
+      binaryEntropy: hQber,
+    });
+  }
+
+  // Final Step of Phase 6: Exchange completed 1-bit tags publicly (1 bit leaked)
+  leakedTotal += leakVer;
+
+  push({
+    phase: 'verify',
+    phaseIndex: 5,
+    title: tagMatch
+      ? 'Phase 6 Complete · Verification Tags Match'
+      : 'Phase 6 Alert · Verification Tag Mismatch',
+    subtitle: `Publicly compare Tag_A = ${tagA} vs Tag_B = ${tagB} (1 verification bit leaked)`,
+    explanation: tagMatch
+      ? 'Alice and Bob exchange only their final 1-bit hash tags over the public channel — never the reconciled key bits. Because Tag_A = Tag_B, both proceed to Privacy Amplification (Phase 7), where this 1 leaked verification bit is subtracted from the final key length.'
+      : 'Alice’s and Bob’s verification tags disagree! That proves at least one residual error survived reconciliation. In practice, Alice and Bob would discard this key or rerun reconciliation from scratch.',
+    formula: `Tag_A (${tagA}) ${tagMatch ? '==' : '≠'} Tag_B (${tagB})   ·   leak_ver = ${leakVer} bit`,
+    formulaResult: tagMatch
+      ? 'Keys verified · proceed to Privacy Amplification'
+      : 'Residual error detected · keys do NOT match',
+    activeQubitIndex: null,
+    showEveActive: false,
+    siftRevealedCount: N,
+    siftedIndices: [...siftedAll],
+    sampleIndices: [...sampleIndices],
+    reconcileIndices: [...reconcileIndices],
+    sampleErrors,
+    sampleTotal: sampleIndices.length,
+    qberEstimate: qberEst,
+    aborted: false,
+    verifyState: {
+      stage: 'compare',
+      hashMask,
+      inputBitsAlice: [...finalRecA],
+      inputBitsBob: [...finalRecB],
+      rawIndices: [...finalRecIndices],
+      activeIndex: null,
+      runningTagAlice: tagA,
+      runningTagBob: tagB,
       aliceTag: tagA,
       bobTag: tagB,
       match: tagMatch,
       leakedBits: leakVer,
+      failureProbability,
     },
     finalKeyAlice: [],
     finalKeyBob: [],

@@ -19,7 +19,7 @@ interface PlaybackBarProps {
   onChangeSpeed: (speed: number) => void;
 }
 
-const SPEED_OPTIONS = [0.5, 1, 1.5, 2];
+const SPEED_OPTIONS = [0.5, 1, 1.5, 2, 4];
 
 export function PlaybackBar({
   currentStep,
@@ -40,38 +40,54 @@ export function PlaybackBar({
   return (
     <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 space-y-3">
       {/* Interactive scrubber track */}
-      <div className="relative pt-1 pb-4">
+      <div className="space-y-2.5 pt-1">
         <div className="relative h-2 bg-slate-100 rounded-full overflow-hidden">
           <div
             className="h-full bg-sky-700 transition-transform duration-150 ease-out origin-left"
             style={{ transform: `scaleX(${progressPct / 100})` }}
           />
-        </div>
-
-        {/* Range input for smooth accessible scrubbing */}
-        <input
-          type="range"
-          min={0}
-          max={maxIndex}
-          value={currentStep}
-          onChange={(e) => onJumpTo(Number(e.target.value))}
-          aria-label="Animation step scrubber"
-          className="absolute inset-x-0 top-0 h-4 w-full opacity-0 cursor-pointer"
-        />
-
-        {/* Pass / block milestone markers */}
-        <div className="relative mt-2 h-4">
+          {/* Subtle step tick marks on the track */}
           {markers.map((m) => {
             const leftPct = maxIndex === 0 ? 0 : (m.stepIndex / maxIndex) * 100;
-            const isPastOrCurrent = currentStep >= m.stepIndex;
+            if (leftPct <= 0 || leftPct >= 100) return null;
+            return (
+              <span
+                key={`tick-${m.stepIndex}-${m.label}`}
+                aria-hidden="true"
+                style={{ left: `${leftPct}%` }}
+                className="absolute inset-y-0 w-px bg-white/80 pointer-events-none"
+              />
+            );
+          })}
+          {/* Accessible range input covering track */}
+          <input
+            type="range"
+            min={0}
+            max={maxIndex}
+            value={currentStep}
+            onChange={(e) => onJumpTo(Number(e.target.value))}
+            aria-label="Animation step scrubber"
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+          />
+        </div>
+
+        {/* Non-overlapping milestone jump row */}
+        <div className="flex items-center justify-between gap-2 overflow-x-auto subtle-scroll pb-0.5">
+          {markers.map((m, idx) => {
+            const nextStart = markers[idx + 1]?.stepIndex ?? totalSteps;
+            const isCurrentRange = currentStep >= m.stepIndex && currentStep < nextStart;
+            const isPast = currentStep >= m.stepIndex;
             return (
               <button
                 key={`${m.stepIndex}-${m.label}`}
                 type="button"
                 onClick={() => onJumpTo(m.stepIndex)}
-                style={{ left: `${Math.min(Math.max(leftPct, 0), 96)}%` }}
-                className={`absolute top-0 -translate-x-1/2 text-[11px] font-mono tabular-nums whitespace-nowrap transition-colors cursor-pointer ${
-                  isPastOrCurrent ? 'text-slate-900 font-semibold' : 'text-slate-400 hover:text-slate-700'
+                className={`px-2 py-0.5 rounded text-xs font-mono tabular-nums whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  isCurrentRange
+                    ? 'bg-sky-50 text-sky-800 font-semibold'
+                    : isPast
+                      ? 'text-slate-700 hover:bg-slate-100'
+                      : 'text-slate-400 hover:text-slate-700 hover:bg-slate-50'
                 }`}
               >
                 {m.label}

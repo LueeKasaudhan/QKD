@@ -196,14 +196,14 @@ export function CascadeStage({
           </div>
 
           <div className="overflow-x-auto subtle-scroll pb-1">
-            <div className="min-w-[620px]">
+            <div className="min-w-[740px]">
               {/* Index header */}
               <div className="grid grid-cols-[68px_repeat(16,minmax(0,1fr))] gap-1 mb-1">
-                <div className="text-[11px] font-mono text-slate-400 self-center">Index</div>
+                <div className="text-xs font-mono text-slate-400 self-center">Index</div>
                 {step.aliceBits.map((_, idx) => (
                   <div
                     key={idx}
-                    className={`text-[11px] font-mono tabular-nums text-center ${
+                    className={`text-xs font-mono tabular-nums text-center ${
                       step.flippedBitIndex === idx
                         ? 'text-amber-700 font-semibold'
                         : 'text-slate-400'
@@ -277,7 +277,7 @@ export function CascadeStage({
                       >
                         {bit}
                       </button>
-                      <span className={`text-[9px] font-mono font-semibold h-3 leading-3 ${markerTone}`}>
+                      <span className={`text-xs font-mono font-semibold h-3 leading-3 ${markerTone}`}>
                         {marker}
                       </span>
                     </div>
@@ -294,7 +294,7 @@ export function CascadeStage({
             <h3 className="text-sm font-semibold text-slate-900">
               Cascade Pass Structure
             </h3>
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
               <span>Match: <strong className="text-emerald-700">EVEN</strong></span>
               <span aria-hidden="true">·</span>
               <span>Mismatch: <strong className="text-rose-700">ODD</strong></span>
@@ -304,7 +304,7 @@ export function CascadeStage({
           </div>
 
           <div className="overflow-x-auto subtle-scroll pb-1">
-            <div ref={lanesContainerRef} className="relative min-w-[640px] space-y-4">
+            <div ref={lanesContainerRef} className="relative min-w-[740px] space-y-4">
               {step.passes.map((pass) => {
                 const isRevealed = pass.revealed;
                 const isActivePass = step.passIndex === pass.passIndex;
@@ -335,7 +335,7 @@ export function CascadeStage({
                         </span>
                       </div>
                       {!isRevealed && (
-                        <span className="text-[11px] text-slate-400">Upcoming pass</span>
+                        <span className="text-xs text-slate-400">Upcoming pass</span>
                       )}
                     </div>
 
@@ -365,7 +365,7 @@ export function CascadeStage({
                             )}`}
                           >
                             {/* Block header */}
-                            <div className="flex items-center justify-between gap-1 text-[10px] font-mono mb-1.5">
+                            <div className="flex items-center justify-between gap-1 text-xs font-mono mb-1.5">
                               <span className="font-semibold text-slate-700">
                                 B{blk.blockIndex + 1}
                               </span>
@@ -404,13 +404,13 @@ export function CascadeStage({
                                     ref={(el) => {
                                       bitRefs.current[`p${pass.passIndex}-bit${origIdx}`] = el;
                                     }}
-                                    className={`min-w-[26px] px-1 py-0.5 rounded border text-center leading-tight font-mono tabular-nums ${chipClass}`}
+                                    className={`min-w-[32px] px-1 py-0.5 rounded border text-center leading-tight font-mono tabular-nums ${chipClass}`}
                                     title={`Original bit b${origIdx}: Alice=${step.aliceBits[origIdx]}, Bob=${step.bobBits[origIdx]}`}
                                   >
-                                    <div className="text-[8px] text-slate-400 leading-none">
+                                    <div className="text-xs text-slate-400 leading-none">
                                       {origIdx}
                                     </div>
-                                    <div className="text-[11px] leading-tight mt-0.5">
+                                    <div className="text-xs leading-tight mt-0.5">
                                       {step.bobBits[origIdx]}
                                     </div>
                                   </div>
@@ -419,7 +419,7 @@ export function CascadeStage({
                             </div>
 
                             {/* Parity footer */}
-                            <div className="mt-1.5 pt-1 border-t border-slate-200/70 flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500">
+                            <div className="mt-1.5 pt-1 border-t border-slate-200/70 flex items-center justify-between text-xs font-mono tabular-nums text-slate-500">
                               <span>
                                 P<sub>A</sub>={blk.aliceParity === null ? '·' : blk.aliceParity}
                               </span>
@@ -478,10 +478,10 @@ export function CascadeStage({
                   />
                   <g transform={`translate(${arcCoords.labelX}, ${arcCoords.labelY})`}>
                     <rect
-                      x="-62"
-                      y="-12"
-                      width="124"
-                      height="24"
+                      x="-74"
+                      y="-13"
+                      width="148"
+                      height="26"
                       rx="6"
                       fill={step.cascadeArc.kind === 'cascade' ? '#FFFBEB' : '#ECFDF5'}
                       stroke={step.cascadeArc.kind === 'cascade' ? '#D97706' : '#059669'}
@@ -490,7 +490,7 @@ export function CascadeStage({
                     <text
                       textAnchor="middle"
                       dominantBaseline="central"
-                      className="text-[10px] font-mono font-semibold"
+                      className="text-xs font-mono font-semibold"
                       fill={step.cascadeArc.kind === 'cascade' ? '#92400E' : '#065F46'}
                     >
                       {step.cascadeArc.kind === 'cascade' ? 'CASCADE → ODD' : 'PARITY EVEN ✓'}

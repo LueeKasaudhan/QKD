@@ -98,13 +98,13 @@ export function QuantumCircuitStage({
 
   // Circuit SVG geometry
   const cols = Math.max(ops.length, 6);
-  const leftPad = 72;
+  const leftPad = 96;
   const colW = 68;
   const rightPad = 64;
   const rowH = 56;
-  const topPad = 36;
+  const topPad = 46;
   const svgW = leftPad + cols * colW + rightPad;
-  const svgH = topPad + numQubits * rowH + 20;
+  const svgH = topPad + numQubits * rowH + 22;
 
   const wireY = (q: number) => topPad + q * rowH + rowH / 2;
   const colX = (idx: number) => leftPad + idx * colW + colW / 2;
@@ -188,7 +188,7 @@ export function QuantumCircuitStage({
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <span className="font-semibold text-sm text-slate-900">{m.name}</span>
-                      <span className="text-[11px] font-mono text-slate-500">{m.category}</span>
+                      <span className="text-xs font-mono text-slate-500">{m.category}</span>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">{m.summary}</p>
                   </div>
@@ -196,7 +196,7 @@ export function QuantumCircuitStage({
                     <div className="overflow-x-auto">
                       <MatrixBracket rows={m.matrixRows} label={m.matrixLabel} />
                     </div>
-                    <div className="text-[11px] font-mono text-slate-500">{m.basisAction}</div>
+                    <div className="text-xs font-mono text-slate-500">{m.basisAction}</div>
                   </div>
                 </div>
               );
@@ -311,19 +311,19 @@ export function QuantumCircuitStage({
                 onClick={() => onJumpToStep(0)}
                 className="cursor-pointer"
               >
+                <text x={49} y={22} textAnchor="middle" className="text-xs font-mono" fill={step.opIndex === -1 ? '#0369A1' : '#64748B'} fontWeight={step.opIndex === -1 ? '700' : '500'}>
+                  Init
+                </text>
                 <rect
                   x={12}
-                  y={topPad - 16}
-                  width={54}
+                  y={32}
+                  width={74}
                   height={numQubits * rowH + 22}
                   rx="8"
                   fill={step.opIndex === -1 ? '#E0F2FE' : 'transparent'}
                   stroke={step.opIndex === -1 ? '#0284C7' : 'transparent'}
-                  strokeWidth="1.2"
+                  strokeWidth="1.4"
                 />
-                <text x={39} y={24} textAnchor="middle" className="text-[10px] font-mono" fill="#64748B">
-                  Init
-                </text>
               </g>
 
               {/* Step column bands & active cursor */}
@@ -336,26 +336,26 @@ export function QuantumCircuitStage({
                     onClick={() => onJumpToStep(idx + 1)}
                     className="cursor-pointer"
                   >
-                    <rect
-                      x={colX(idx) - colW / 2 + 4}
-                      y={topPad - 14}
-                      width={colW - 8}
-                      height={numQubits * rowH + 18}
-                      rx="8"
-                      fill={isActive ? '#E0F2FE' : 'transparent'}
-                      stroke={isActive ? '#0284C7' : 'transparent'}
-                      strokeWidth="1.5"
-                    />
                     <text
                       x={colX(idx)}
-                      y={24}
+                      y={22}
                       textAnchor="middle"
-                      className="text-[10px] font-mono tabular-nums"
+                      className="text-xs font-mono tabular-nums"
                       fill={isActive ? '#0369A1' : isPast ? '#334155' : '#94A3B8'}
                       fontWeight={isActive ? '700' : '500'}
                     >
                       t{idx + 1}
                     </text>
+                    <rect
+                      x={colX(idx) - colW / 2 + 4}
+                      y={32}
+                      width={colW - 8}
+                      height={numQubits * rowH + 22}
+                      rx="8"
+                      fill={isActive ? '#E0F2FE' : 'transparent'}
+                      stroke={isActive ? '#0284C7' : 'transparent'}
+                      strokeWidth="1.5"
+                    />
                   </g>
                 );
               })}
@@ -372,7 +372,7 @@ export function QuantumCircuitStage({
                     strokeWidth="1.8"
                   />
                   <text
-                    x={39}
+                    x={49}
                     y={wireY(q) + 4}
                     textAnchor="middle"
                     className="text-[12px] font-mono font-semibold"
@@ -592,7 +592,7 @@ export function QuantumCircuitStage({
                           </>
                         )}
                       </svg>
-                      <span className="font-mono text-[10px] tabular-nums text-slate-500 w-9 text-right">
+                      <span className="font-mono text-xs tabular-nums text-slate-500 w-9 text-right">
                         {a.prob > 1e-4 ? `${a.phaseDeg.toFixed(0)}°` : '—'}
                       </span>
                     </div>
